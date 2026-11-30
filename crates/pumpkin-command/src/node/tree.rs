@@ -412,6 +412,28 @@ impl<S: CommandSource> Tree<S> {
         }
     }
 
+    /// Moves a root command to a new literal, keeping its node (and anything
+    /// redirecting to it) intact. Returns `false` if `old` doesn't exist or `new` is taken.
+    pub fn rename_root_command(&mut self, old: &str, new: String) -> bool {
+        if self.command_node_mappings.contains_key(&new) {
+            return false;
+        }
+        let Some(id) = self.command_node_mappings.remove(old) else {
+            return false;
+        };
+        let node_id = NodeId(id.0);
+        self[ROOT_NODE_ID].children_mut_ref().remove(old);
+        if let AttachedNode::Command(node) = &mut self[node_id] {
+            node.meta.literal = new.clone().into();
+            node.meta.literal_lowercase = new.to_lowercase();
+        }
+        self[ROOT_NODE_ID]
+            .children_mut_ref()
+            .insert(new.clone(), node_id);
+        self.command_node_mappings.insert(new, id);
+        true
+    }
+
     /// Gets the command node by ID, given its literal.
     #[must_use]
     pub fn get(&self, name: &str) -> Option<CommandNodeId> {
