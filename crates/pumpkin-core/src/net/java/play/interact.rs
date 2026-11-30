@@ -165,13 +165,15 @@ impl JavaClient {
                 PlayerInteractUnknownEntityEvent::new(player, entity_id.0, action);
 
                 'after: {
+                    // The entity may have been removed server-side (e.g. a falling block that
+                    // just landed) before the client's packet arrived. Vanilla silently ignores
+                    // this rather than kicking.
                     if event.action == ActionType::Attack {
-                        error!(
-                            "Player id {} interacted with entity id {}, which was not found.",
+                        debug!(
+                            "Player id {} attacked entity id {}, which was not found.",
                             player.entity_id(),
                             event.entity_id
                         );
-                        self.try_kick(&TextComponent::translate_cross(translation::java::MULTIPLAYER_DISCONNECT_INVALID_ENTITY_ATTACKED, translation::java::MULTIPLAYER_DISCONNECT_INVALID_ENTITY_ATTACKED, []));
                     }
                 }
             }}
