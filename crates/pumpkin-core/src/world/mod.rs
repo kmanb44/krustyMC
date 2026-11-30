@@ -447,8 +447,22 @@ impl World {
         chunk_loading.send_change();
         drop(chunk_loading);
 
+        // Stable across restarts (Bukkit worlds keep theirs in uid.dat): plugins store world UUIDs
+        // (EssentialsX homes, warps, spawn) and a fresh random one each start broke them all.
+        let uuid = {
+            let info = level_info.load();
+            Uuid::new_v3(
+                &Uuid::NAMESPACE_OID,
+                format!(
+                    "krustymc-world:{}:{}:{:?}",
+                    info.level_name, dimension.minecraft_name, info.world_gen_settings.seed
+                )
+                .as_bytes(),
+            )
+        };
+
         Self {
-            uuid: Uuid::new_v4(),
+            uuid,
             level,
             level_info,
             players: ArcSwap::new(Arc::new(Vec::new())),
