@@ -282,6 +282,39 @@ impl AdvancedConfiguration {
     }
 }
 
+/// Writes a top-level (basic) setting such as `white_list` back to `pumpkin.toml` in the
+/// working directory, like vanilla does for `server.properties`, so a runtime change (e.g.
+/// `/whitelist on`) survives a restart. Only that one line is rewritten; the rest of the
+/// file, including comments and ordering, is left untouched.
+pub fn persist_basic_setting(key: &str, value: impl Into<toml::Value>) {
+    let path = std::env::current_dir()
+        .unwrap_or_else(|_| PathBuf::from("."))
+        .join(PumpkinConfig::get_path());
+    let value: toml::Value = value.into();
+    let new_line = format!("{key} = {value}");
+    let content = fs::read_to_string(&path).unwrap_or_default();
+
+    let mut lines: Vec<String> = content.lines().map(str::to_owned).collect();
+    // Top-level keys live before the first `[table]` header.
+    let header = lines
+        .iter()
+        .position(|l| l.trim_start().starts_with('['))
+        .unwrap_or(lines.len());
+    let existing = lines[..header].iter().position(|l| {
+        l.split_once('=')
+            .is_some_and(|(k, _)| k.trim().trim_matches('"') == key)
+    });
+    match existing {
+        Some(i) => lines[i] = new_line,
+        None => lines.insert(header, new_line),
+    }
+    let mut out = lines.join("\n");
+    out.push('\n');
+    if let Err(err) = fs::write(&path, out) {
+        warn!("Couldn't save {key} to {}: {err}", path.display());
+    }
+}
+
 /// Trait for loading and validating configuration from a TOML file.
 ///
 /// Provides default implementations for loading, merging with defaults,

@@ -68,6 +68,7 @@ impl CommandExecutor for OnExecutor {
     fn execute(&self, context: &CommandContext) -> CommandExecutorResult {
         let server = context.source.server();
         let previous = server.white_list.swap(true, Ordering::Relaxed);
+        pumpkin_config::persist_basic_setting("white_list", true);
         if previous {
             Err(ERROR_ALREADY_ON.create_without_context())
         } else {
@@ -90,6 +91,7 @@ impl CommandExecutor for OffExecutor {
     fn execute(&self, context: &CommandContext) -> CommandExecutorResult {
         let server = context.source.server();
         let previous = server.white_list.swap(false, Ordering::Relaxed);
+        pumpkin_config::persist_basic_setting("white_list", false);
         if previous {
             context.source.send_feedback(
                 pumpkin_macros::translate_cross!(
