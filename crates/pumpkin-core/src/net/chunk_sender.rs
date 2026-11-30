@@ -470,7 +470,11 @@ impl ChunkSender {
         self.send_quota = (self.send_quota + self.desired_rate).min(max_batch);
 
         if self.send_quota < 1.0 || self.pending_chunks.is_empty() {
-            self.last_block_reason = if self.send_quota < 1.0 { "quota" } else { "nothing_pending" };
+            self.last_block_reason = if self.send_quota < 1.0 {
+                "quota"
+            } else {
+                "nothing_pending"
+            };
             return None;
         }
 

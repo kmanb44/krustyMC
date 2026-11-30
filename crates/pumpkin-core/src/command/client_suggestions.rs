@@ -86,7 +86,11 @@ fn displaced_builtin_children(
         .redirect()
         .and_then(|redirection| dispatcher.tree.resolve(redirection))
         .unwrap_or(builtin_id);
-    dispatcher.tree[target].children_ref().values().copied().collect()
+    dispatcher.tree[target]
+        .children_ref()
+        .values()
+        .copied()
+        .collect()
 }
 
 #[allow(clippy::too_many_lines)]

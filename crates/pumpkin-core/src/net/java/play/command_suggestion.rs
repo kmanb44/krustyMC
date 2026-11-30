@@ -77,7 +77,12 @@ impl JavaClient {
     }
 }
 
-fn answer_command_suggestion(player: &Arc<Player>, server: &Arc<Server>, id: VarInt, command: &str) {
+fn answer_command_suggestion(
+    player: &Arc<Player>,
+    server: &Arc<Server>,
+    id: VarInt,
+    command: &str,
+) {
     let Some(cmd) = command.get(1..) else {
         return;
     };
