@@ -1,4 +1,6 @@
-use pumpkin_protocol::java::client::play::{CChunkBatchEnd, CChunkBatchStart, CPlayDisconnect};
+use pumpkin_protocol::java::client::play::{
+    CChunkBatchEnd, CChunkBatchStart, CLogin, CPlayDisconnect,
+};
 use pumpkin_world::level::SyncChunk;
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicUsize, Ordering};
@@ -156,6 +158,9 @@ pub struct JavaClient {
     pub last_vehicle_id: AtomicCell<Option<i32>>,
     /// Vanilla `suspendFlushingOnServerThread`.
     suspend_flushing: Arc<AtomicBool>,
+    /// Whether `CLogin` is queued. The client has no level or player before it, so earlier play
+    /// packets are dropped like vanilla, where the player has no connection before `placeNewPlayer`.
+    login_sent: AtomicBool,
     /// Newest unanswered command-suggestion request, answered off the packet loop.
     pending_suggestion: Arc<std::sync::Mutex<play::command_suggestion::PendingSuggestion>>,
 }
@@ -198,6 +203,7 @@ impl JavaClient {
             packet_limiter: pending.packet_limiter,
             last_vehicle_id: AtomicCell::new(None),
             suspend_flushing: Arc::new(AtomicBool::new(false)),
+            login_sent: AtomicBool::new(false),
             pending_suggestion: Arc::default(),
         }
     }
@@ -452,6 +458,44 @@ impl JavaClient {
         self.try_enqueue_packet_data(packet_data);
     }
 
+    /// Queues the `CLogin` packet and lets other play packets through from then on.
+    ///
+    /// Current-version clients skip `PacketSentEvent` here: a plugin's first look at a player can
+    /// send packets of its own on this thread (`PatchBukkit` registers the player and syncs its
+    /// abilities), and those must not overtake `CLogin`.
+    pub fn send_login_packet<P: ClientPacket>(&self, packet: &P) {
+        if let Ok(data) = self.serialize_packet(packet)
+            && let Some((data, packet_len, extras)) = self.reserve_pending_bytes(data, false)
+            && self.queue_outgoing(OutgoingPacket::normal(data), packet_len)
+        {
+            self.login_sent.store(true, Ordering::Release);
+            self.queue_extra_packets(extras);
+        }
+    }
+
+    /// `false` for a play packet queued before `CLogin`; see `login_sent`. The login packet itself
+    /// and disconnects always pass.
+    fn may_send_before_login(&self, packet_data: &[u8]) -> bool {
+        if self.login_sent.load(Ordering::Acquire)
+            || !matches!(self.connection_state.load(), ConnectionState::Play)
+        {
+            return true;
+        }
+        let Ok(packet_id) = (&mut &packet_data[..]).get_var_int() else {
+            return true;
+        };
+        if packet_id.0 == CLogin::to_id(CURRENT_MC_VERSION)
+            || packet_id.0 == CPlayDisconnect::to_id(CURRENT_MC_VERSION)
+        {
+            return true;
+        }
+        warn!(
+            "Dropped play packet {:#04x} for client {}: queued before the login packet",
+            packet_id.0, self.id
+        );
+        false
+    }
+
     /// Outbound choke point of all enqueue/send paths. `None` when the packet must be dropped.
     /// The returned extra packets must be queued right after the packet itself.
     fn reserve_pending_bytes(
@@ -459,7 +503,7 @@ impl JavaClient {
         packet_data: Bytes,
         observe: bool,
     ) -> Option<(Bytes, usize, Vec<Bytes>)> {
-        if self.close_token.is_cancelled() {
+        if self.close_token.is_cancelled() || !self.may_send_before_login(&packet_data) {
             return None;
         }
         let (packet_data, extras) = self.translate_outgoing(packet_data, observe);
@@ -593,6 +637,9 @@ impl JavaClient {
         let Some(packet_data) = frame_packet(packet_id, payload) else {
             return false;
         };
+        if !self.may_send_before_login(&packet_data) {
+            return false;
+        }
         let Some(packet_len) = self.reserve_bytes(packet_data.len()) else {
             return false;
         };

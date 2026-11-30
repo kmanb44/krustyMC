@@ -820,13 +820,15 @@ impl Server {
         world: Arc<World>,
         config: Option<PlayerConfig>,
     ) -> Option<(Arc<Player>, Arc<World>)> {
+        // `CLogin` goes first, like vanilla `placeNewPlayer`: the client has no level or player
+        // until then. Login handlers (Bukkit ability/gamemode syncs) and broadcasts send play
+        // packets from here on, and any of those arriving first is a client protocol error.
+        world.send_java_login(&player, self);
         send_cancellable_blocking! {{
             self;
             &mut PlayerLoginEvent::new(player.clone(), TextComponent::text("You have been kicked from the server"));
             'after: {
                 player.screen_handler_sync_handler.store_player(player.clone());
-                // Before the player is broadcast to, like vanilla `placeNewPlayer`.
-                world.send_java_login(&player, self);
                 if !self.admit_player(&world, &player) {
                     player.kick(DisconnectReason::Shutdown, &TextComponent::text("Server stopped"));
                     player.client.clear_player();

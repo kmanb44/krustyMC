@@ -3899,7 +3899,7 @@ impl World {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone();
-        client.try_send_packet(&CLogin::new(
+        client.send_login_packet(&CLogin::new(
             player.entity_id(),
             server.basic_config.hardcore,
             &dimensions,
