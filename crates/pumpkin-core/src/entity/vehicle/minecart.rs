@@ -463,13 +463,28 @@ impl EntityBase for MinecartEntity {
 
             velocity.y = 0.0;
             self.vehicle.entity.velocity.store(velocity);
-        } else if !self.vehicle.entity.on_ground.load(Ordering::Relaxed) {
+        } else {
+            // Vanilla applies gravity every tick off the track. `on_ground` can't gate it:
+            // a cart parked on a rail never moves, so the flag is stale once the rail (or
+            // the block under it) is broken and the cart would hang in the air.
             velocity.y -= GRAVITY;
             self.vehicle.entity.velocity.store(velocity);
         }
 
         if velocity.length() > 0.001 {
             self.move_entity(caller, velocity);
+
+            // Landing (or hitting a ceiling) stops vertical motion, like vanilla's
+            // `Block.updateEntityMovementAfterFallOn`; otherwise gravity keeps piling up.
+            if !is_on_rails
+                && self
+                    .vehicle
+                    .entity
+                    .vertical_collision
+                    .load(Ordering::Relaxed)
+            {
+                velocity.y = 0.0;
+            }
 
             if let MinecartKind::Tnt(minecart) = &self.kind
                 && self
