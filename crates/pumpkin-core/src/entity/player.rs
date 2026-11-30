@@ -3474,6 +3474,29 @@ impl Player {
         };
 
         let view_distance = self.watched_section.load().view_distance;
+        // krusty diagnostics: report the chunk sender state every 2s while chunks are queued.
+        if self.tick_counter.load(Ordering::Relaxed) % 40 == 0 {
+            match self.chunk_sender.try_lock() {
+                Ok(sender) if !sender.pending_chunks.is_empty() => {
+                    let awaiting = self
+                        .awaiting_teleport
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .map(|(id, _)| id.0);
+                    warn!(
+                        "[krusty-chunks] {} center={:?} view={} awaiting_tp={:?} loaded={} {}",
+                        self.gameprofile.name,
+                        player_chunk,
+                        view_distance,
+                        awaiting,
+                        self.has_client_loaded(),
+                        sender.debug_summary()
+                    );
+                }
+                Ok(_) => {}
+                Err(_) => warn!("[krusty-chunks] {} sender lock busy", self.gameprofile.name),
+            }
+        }
         let prepared_batch = if matches!(self.client.as_ref(), ClientPlatform::SimulatedPlayer(_)) {
             None
         } else {

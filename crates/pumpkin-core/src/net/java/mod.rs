@@ -771,6 +771,14 @@ impl JavaClient {
             .is_ok_and(|data| self.try_enqueue_packet_data(data))
     }
 
+    /// Like [`Self::try_send_packet`] without firing `PacketSentEvent` for current-version clients.
+    /// For flow-control packets whose return value must mean "on the wire": a plugin that takes
+    /// over a packet and sends it itself reports it as cancelled.
+    pub fn try_send_packet_unobserved<P: ClientPacket>(&self, packet: &P) -> bool {
+        self.serialize_packet(packet)
+            .is_ok_and(|data| self.try_enqueue_packet_data_unobserved(data))
+    }
+
     pub async fn send_packet<P: ClientPacket>(&self, packet: &P) {
         if let Ok(data) = self.serialize_packet(packet) {
             self.send_packet_now(data).await;
