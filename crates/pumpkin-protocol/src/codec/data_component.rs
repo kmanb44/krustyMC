@@ -3135,10 +3135,27 @@ impl DataComponentCodec<Self> for PotDecorationsImpl {
 
 impl DataComponentCodec<Self> for ContainerImpl {
     fn serialize(&self, seq: &mut impl NetworkWriteExt) -> Result<(), WritingError> {
-        seq.write_var_int(&VarInt::from(self.items.len() as i32))?;
-        for (_slot, stack) in &self.items {
-            seq.write_bool(true)?;
-            serialize_item_stack_template(stack, seq)?;
+        // Vanilla sends a list of optional stacks where the index is the slot, so empty
+        // slots before the last item must be sent as `false` to keep items in their slots.
+        let mut slots: Vec<Option<&pumpkin_data::item_stack::ItemStack>> = Vec::new();
+        for (slot, stack) in &self.items {
+            if stack.is_empty() {
+                continue;
+            }
+            let slot = usize::from(*slot);
+            if slot >= slots.len() {
+                slots.resize(slot + 1, None);
+            }
+            slots[slot] = Some(stack);
+        }
+        seq.write_var_int(&VarInt::from(slots.len() as i32))?;
+        for stack in slots {
+            if let Some(stack) = stack {
+                seq.write_bool(true)?;
+                serialize_item_stack_template(stack, seq)?;
+            } else {
+                seq.write_bool(false)?;
+            }
         }
         Ok(())
     }
