@@ -462,14 +462,13 @@ impl EntityBase for MinecartEntity {
             }
 
             velocity.y = 0.0;
-            self.vehicle.entity.velocity.store(velocity);
         } else {
             // Vanilla applies gravity every tick off the track. `on_ground` can't gate it:
             // a cart parked on a rail never moves, so the flag is stale once the rail (or
             // the block under it) is broken and the cart would hang in the air.
             velocity.y -= GRAVITY;
-            self.vehicle.entity.velocity.store(velocity);
         }
+        self.vehicle.entity.velocity.store(velocity);
 
         if velocity.length() > 0.001 {
             self.move_entity(caller, velocity);

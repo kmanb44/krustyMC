@@ -234,11 +234,9 @@ impl<S: CommandSource> CommandDispatcher<S> {
         name
     }
 
-    /// Extracts the command name (the first whitespace-separated token) from a
-    /// raw input string.
     /// A plugin command takes over a built-in's name, like on Bukkit: the built-in moves to
     /// `minecraft:<name>` instead of being merged with the plugin's node (where the plugin's
-    /// greedy argument won, so e.g. EssentialsX `/kill @e` answered "Player not found" and
+    /// greedy argument won, so e.g. `EssentialsX` `/kill @e` answered "Player not found" and
     /// vanilla `/kill` was unreachable).
     fn move_builtin_to_namespace(&mut self, name: &str) {
         let Some(existing) = self.tree.get(name) else {
@@ -250,6 +248,8 @@ impl<S: CommandSource> CommandDispatcher<S> {
         }
     }
 
+    /// Extracts the command name (the first whitespace-separated token) from a
+    /// raw input string.
     fn command_name(input: &str) -> &str {
         input.split_whitespace().next().unwrap_or("")
     }
