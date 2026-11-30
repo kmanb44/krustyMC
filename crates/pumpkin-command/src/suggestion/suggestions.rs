@@ -3,6 +3,7 @@ use crate::suggestion::{Suggestion, SuggestionText};
 use pumpkin_util::text::TextComponent;
 use std::borrow::Borrow;
 use std::cmp::Ordering;
+use std::collections::HashSet;
 
 /// Represents a builder of [`Suggestion`]s.
 pub struct SuggestionsBuilder {
@@ -322,11 +323,14 @@ impl Suggestions {
             return input[0].borrow().clone();
         }
 
+        // Dedup with a set: plugin providers can return tens of thousands of entries,
+        // and a linear `contains` per entry makes this quadratic.
+        let mut seen = HashSet::new();
         let mut texts = Vec::new();
 
         for suggestions in &input {
             for suggestion in &suggestions.borrow().suggestions {
-                if !texts.contains(&suggestion) {
+                if seen.insert(suggestion) {
                     texts.push(suggestion);
                 }
             }
@@ -356,10 +360,12 @@ impl Suggestions {
             .reduce(StringRange::encompass)
             .expect("Suggestions list is not empty, so range should exist");
 
-        let mut texts = Vec::new();
+        let mut seen = HashSet::with_capacity(suggestions.len());
+        let mut texts = Vec::with_capacity(suggestions.len());
         for suggestion in &suggestions {
             let suggestion = suggestion.borrow().expand(command, range);
-            if !texts.contains(&suggestion) {
+            if !seen.contains(&suggestion) {
+                seen.insert(suggestion.clone());
                 texts.push(suggestion);
             }
         }

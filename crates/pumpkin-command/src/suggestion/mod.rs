@@ -392,6 +392,22 @@ mod test {
         );
     }
 
+    /// Plugin providers (e.g. `EssentialsX`'s `/give` item list) return ~50k entries;
+    /// deduplication must stay linear or the connection stalls until it times out.
+    #[test]
+    fn create_and_merge_dedup_large_lists() {
+        const UNIQUE: usize = 60_000;
+        let suggestions: Vec<Suggestion> = (0..UNIQUE * 2)
+            .map(|i| Suggestion::without_tooltip(StringRange::at(5), format!("item{}", i % UNIQUE)))
+            .collect();
+
+        let created = Suggestions::create("give ", &suggestions);
+        assert_eq!(created.suggestions.len(), UNIQUE);
+
+        let merged = Suggestions::merge("give ", &[created.clone(), created]);
+        assert_eq!(merged.suggestions.len(), UNIQUE);
+    }
+
     #[test]
     fn suggest_append() {
         let suggestions = SuggestionsBuilder::new("Hello w", 6)

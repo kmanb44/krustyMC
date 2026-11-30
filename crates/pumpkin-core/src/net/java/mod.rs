@@ -156,6 +156,8 @@ pub struct JavaClient {
     pub last_vehicle_id: AtomicCell<Option<i32>>,
     /// Vanilla `suspendFlushingOnServerThread`.
     suspend_flushing: Arc<AtomicBool>,
+    /// Newest unanswered command-suggestion request, answered off the packet loop.
+    pending_suggestion: Arc<std::sync::Mutex<play::command_suggestion::PendingSuggestion>>,
 }
 
 impl JavaClient {
@@ -196,6 +198,7 @@ impl JavaClient {
             packet_limiter: pending.packet_limiter,
             last_vehicle_id: AtomicCell::new(None),
             suspend_flushing: Arc::new(AtomicBool::new(false)),
+            pending_suggestion: Arc::default(),
         }
     }
 
