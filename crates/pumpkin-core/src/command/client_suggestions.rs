@@ -55,6 +55,40 @@ fn is_enabled_unshadowed_root_literal(
         && (!literal.starts_with("//") || dispatcher.tree.get(&literal[1..]).is_none())
 }
 
+/// When a plugin command took a built-in's name (the built-in moved to `minecraft:<name>`),
+/// the plugin's node usually only has a greedy string argument, so the client lost the
+/// built-in's typed arguments (entity selectors with `@e[type=...]` completion, positions,
+/// registries...). Advertise the built-in's arguments next to the plugin's on the wire so the
+/// client merges both sets of suggestions. Only the packet changes; execution still goes to
+/// the plugin's node.
+fn displaced_builtin_children(
+    dispatcher: &CommandDispatcher,
+    node: &AttachedNode,
+    source: &crate::command::CommandSource,
+) -> Vec<NodeId> {
+    let AttachedNode::Command(command) = node else {
+        return Vec::new();
+    };
+    let name = command.meta.literal_lowercase.as_str();
+    if command.meta.source.is_none() || name.contains(':') {
+        return Vec::new();
+    }
+    let Some(builtin_id) = dispatcher.tree.get(&format!("minecraft:{name}")) else {
+        return Vec::new();
+    };
+    let builtin = &dispatcher.tree[builtin_id];
+    if builtin.meta.source.is_some() || !builtin.owned.requirements.evaluate(source) {
+        return Vec::new();
+    }
+    // Vanilla aliases such as `tp` redirect to their main command; use its arguments.
+    let builtin_id: NodeId = builtin_id.into();
+    let target = dispatcher.tree[builtin_id]
+        .redirect()
+        .and_then(|redirection| dispatcher.tree.resolve(redirection))
+        .unwrap_or(builtin_id);
+    dispatcher.tree[target].children_ref().values().copied().collect()
+}
+
 #[allow(clippy::too_many_lines)]
 pub fn send_c_commands_packet(
     player: &Arc<Player>,
@@ -112,6 +146,7 @@ pub fn send_c_commands_packet(
                 .children_ref()
                 .values()
                 .copied()
+                .chain(displaced_builtin_children(dispatcher, node, source))
                 .filter(|id| dispatcher.tree[*id].requirements().evaluate(source))
                 .map(|id| VarInt((id.0.get() - 1) as i32))
                 .collect(),
