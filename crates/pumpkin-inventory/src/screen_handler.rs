@@ -831,7 +831,17 @@ pub trait ScreenHandler: Send + Sync {
         action_type: SlotActionType,
         player: &dyn InventoryPlayer,
     ) {
+        self.refresh_listeners();
         self.internal_on_slot_click(slot_index, button, action_type, player);
+    }
+
+    /// Runs slot listeners for slots changed since the last update, so cached state such as a crafting
+    /// result matches the grid before a click acts on it (it otherwise refreshes once per tick).
+    fn refresh_listeners(&mut self) {
+        for i in 0..self.get_behaviour().slots.len() {
+            let stack = self.get_behaviour().slots[i].get_cloned_stack();
+            self.update_tracked_slot(i, stack);
+        }
     }
 
     /// Internal slot click handling implementation.
@@ -997,9 +1007,9 @@ pub trait ScreenHandler: Send + Sync {
                             player.drop_item(drop_stack, true);
                         }
                     } else {
+                        // safe_take already ran on_take_item (a second call ate a result slot's ingredients twice).
                         let drop_stack = slot.safe_take(1, u8::MAX, player);
                         if !drop_stack.is_empty() {
-                            slot.on_take_item(player, &drop_stack);
                             player.drop_item(drop_stack, true);
                         }
                     }

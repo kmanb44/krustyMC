@@ -53,6 +53,31 @@ impl Slot for LapisSlot {
     }
 }
 
+/// Vanilla EnchantmentMenu slot 0: holds a single item, so a stack of books can't be enchanted at once.
+struct EnchantItemSlot(NormalSlot);
+
+impl Slot for EnchantItemSlot {
+    fn get_inventory(&self) -> Arc<dyn Inventory> {
+        self.0.get_inventory()
+    }
+
+    fn get_index(&self) -> usize {
+        self.0.get_index()
+    }
+
+    fn set_id(&self, id: usize) {
+        self.0.set_id(id);
+    }
+
+    fn get_max_item_count(&self) -> u8 {
+        1
+    }
+
+    fn mark_dirty(&self) {
+        self.0.mark_dirty();
+    }
+}
+
 pub struct EnchantingTableScreenHandler {
     pub inventory: Arc<dyn Inventory>,
     behaviour: ScreenHandlerBehaviour,
@@ -82,7 +107,7 @@ impl EnchantingTableScreenHandler {
         };
 
         // Enchanting slots: 0 is item, 1 is lapis
-        handler.add_slot(Arc::new(NormalSlot::new(inventory.clone(), 0)));
+        handler.add_slot(Arc::new(EnchantItemSlot(NormalSlot::new(inventory.clone(), 0))));
         handler.add_slot(Arc::new(LapisSlot::new(inventory.clone())));
 
         let player_inventory: Arc<dyn Inventory> = player_inventory.clone();
@@ -193,10 +218,13 @@ impl EnchantingTableScreenHandler {
         enchant_level = (enchant_level as f32 * (1.0 + bonus)).round() as i32;
         enchant_level = enchant_level.max(1);
 
+        // Vanilla EnchantmentHelper#getAvailableEnchantmentResults: the table offers an enchantment if the item
+        // is one of its primary items, and a plain book takes any of them (books were never offered before).
+        let is_book = item.item.id == Item::BOOK.id;
         let mut available = Vec::new();
         for enchant in Enchantment::all() {
             if enchant.has_tag(&EnchantmentTag::MINECRAFT_IN_ENCHANTING_TABLE)
-                && enchant.can_enchant(item.item)
+                && (is_book || enchant.is_primary_item(item.item))
             {
                 for l in (1..=enchant.max_level).rev() {
                     if enchant_level >= enchant.min_cost.calculate(l)
@@ -259,6 +287,11 @@ impl EnchantingTableScreenHandler {
                 }
                 current_level /= 2;
             }
+        }
+
+        // Vanilla EnchantmentMenu#getEnchantmentList: a book keeps one enchantment fewer.
+        if is_book && result.len() > 1 {
+            result.remove(random.next_bounded_i32(result.len() as i32) as usize);
         }
 
         result
@@ -352,7 +385,8 @@ impl ScreenHandler for EnchantingTableScreenHandler {
         // Perform enchantment
         let mut item_stack = self.inventory.get_stack(0);
 
-        if item_stack.is_empty() || item_stack.has_enchantments() {
+        // item_count: the slot holds one item; a stack must never be enchanted whole.
+        if item_stack.is_empty() || item_stack.has_enchantments() || item_stack.item_count != 1 {
             return false;
         }
 
@@ -369,14 +403,24 @@ impl ScreenHandler for EnchantingTableScreenHandler {
             return false;
         }
 
+
         if !player.is_creative() {
             player.add_experience_levels(-(id + 1));
             lapis_stack.decrement(lapis_cost);
             self.inventory.set_stack(1, lapis_stack);
         }
 
-        for (enchant, level) in enchantments {
-            item_stack.add_enchantment(enchant, level as u16);
+        if item_stack.item.id == Item::BOOK.id {
+            // Vanilla turns the book into an enchanted book holding the enchantments as stored ones.
+            let count = item_stack.item_count;
+            item_stack = ItemStack::new(count, &Item::ENCHANTED_BOOK);
+            item_stack.set_data_component(pumpkin_data::data_component_impl::StoredEnchantmentsImpl {
+                enchantment: std::borrow::Cow::Owned(enchantments.iter().map(|(e, l)| (*e, *l)).collect()),
+            });
+        } else {
+            for (enchant, level) in enchantments {
+                item_stack.add_enchantment(enchant, level as u16);
+            }
         }
         self.inventory.set_stack(0, item_stack);
 

@@ -644,8 +644,16 @@ impl BlockBehaviour for SignBlock {
                     sign_entity.allow_op_features(),
                 );
                 if pumpkin_item.as_any().is::<GlowingInkSacItem>() {
+                    // Thunder Aces: GlowedSign matched every item_used_on_block criterion (7 advancements
+                    // at once); match the real block and item instead, as vanilla does.
                     args.player.trigger_advancement(
-                        crate::entity::player::advancement::trigger::AdvancementTrigger::GlowedSign,
+                        crate::entity::player::advancement::trigger::AdvancementTrigger::ItemUsedOnBlock {
+                            block_id: format!("minecraft:{}", args.block.name),
+                            item_id: pumpkin_data::item::Item::GLOW_INK_SAC.registry_key.to_string(),
+                            state: None,
+                            smokey: None,
+                            biome: None,
+                        },
                     );
                 }
                 if !args.player.has_infinite_materials() {

@@ -1146,6 +1146,8 @@ impl Slot for ResultSlot {
                 }
             }
         }
+        // Recompute now, like vanilla: loops such as Ctrl+Q's throw-all stop on the new result.
+        self.refill_output();
         self.mark_dirty();
     }
     fn can_insert(&self, _stack: &ItemStack) -> bool {

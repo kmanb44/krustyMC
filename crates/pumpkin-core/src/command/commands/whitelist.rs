@@ -62,12 +62,39 @@ pub fn kick_non_whitelisted_players(server: &Server) {
     }
 }
 
+/// `/whitelist on|off` used to change only the in-memory flag, so a restart silently reverted it.
+fn persist_white_list(on: bool) {
+    // shortcut: assumes pumpkin.toml sits in the working directory (true for the Pelican egg)
+    let path = std::path::Path::new("pumpkin.toml");
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return;
+    };
+    let mut out: String = text
+        .lines()
+        .map(|line| {
+            if line.split('=').next().map(str::trim) == Some("white_list") {
+                format!("white_list = {on}")
+            } else {
+                line.to_owned()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    out.push('\n');
+    if out != text
+        && let Err(e) = std::fs::write(path, out)
+    {
+        tracing::warn!("Could not save white_list = {on} to pumpkin.toml: {e}");
+    }
+}
+
 struct OnExecutor;
 
 impl CommandExecutor for OnExecutor {
     fn execute(&self, context: &CommandContext) -> CommandExecutorResult {
         let server = context.source.server();
         let previous = server.white_list.swap(true, Ordering::Relaxed);
+        persist_white_list(true);
         if previous {
             Err(ERROR_ALREADY_ON.create_without_context())
         } else {
@@ -90,6 +117,7 @@ impl CommandExecutor for OffExecutor {
     fn execute(&self, context: &CommandContext) -> CommandExecutorResult {
         let server = context.source.server();
         let previous = server.white_list.swap(false, Ordering::Relaxed);
+        persist_white_list(false);
         if previous {
             context.source.send_feedback(
                 pumpkin_macros::translate_cross!(

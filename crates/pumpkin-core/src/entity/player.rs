@@ -272,6 +272,7 @@ use pumpkin_macros::send_cancellable;
 use pumpkin_nbt::compound::NbtCompound;
 use pumpkin_nbt::tag::NbtTag;
 use pumpkin_protocol::IdOr;
+use pumpkin_protocol::PositionFlag;
 use pumpkin_protocol::SoundEvent;
 use pumpkin_protocol::bedrock::client::container_open::CContainerOpen;
 use pumpkin_protocol::bedrock::client::{CUpdateEquip, HORSE_CONTAINER_TYPE};
@@ -672,6 +673,8 @@ pub struct Player {
     pub last_input: AtomicI8,
     /// A counter for teleport IDs used to track pending teleports.
     pub teleport_id_count: AtomicI32,
+    /// Ticks the current `awaiting_teleport` has gone unconfirmed (vanilla resends after 20).
+    pub awaiting_teleport_ticks: AtomicU32,
     /// The pending teleport information, including the teleport ID and target location.
     pub awaiting_teleport: Mutex<Option<(VarInt, Vector3<f64>)>>,
     /// The coordinates of the chunk section the player is currently watching.
@@ -999,6 +1002,7 @@ impl Player {
             carried_item: Mutex::new(None),
             experience_pick_up_delay: Mutex::new(0),
             teleport_id_count: AtomicI32::new(0),
+            awaiting_teleport_ticks: AtomicU32::new(0),
             mining: AtomicBool::new(false),
             mining_pos: Mutex::new(BlockPos::ZERO),
             mining_face: AtomicU8::new(0),
@@ -3077,6 +3081,7 @@ impl Player {
             return;
         }
 
+        let mut final_lines: [Box<str>; 4] = lines.map(Box::<str>::from);
         if let Some(player_arc) = world.get_player_by_uuid(self.gameprofile.id) {
             let event = crate::plugin::api::events::block::sign_change::SignChangeEvent::new(
                 world.clone(),
@@ -3093,11 +3098,14 @@ impl Player {
             if event.cancelled {
                 return;
             }
+            // Thunder Aces: keep the lines plugins set on the event (e.g. ChestShop's formatting).
+            final_lines =
+                std::array::from_fn(|i| Box::from(event.lines.get(i).map_or("", String::as_str)));
         }
 
         sign_entity
             .get_text(is_front_text)
-            .set_client_messages(&lines.map(Box::<str>::from));
+            .set_client_messages(&final_lines);
         *sign_entity
             .currently_editing_player()
             .lock()
@@ -3796,6 +3804,7 @@ impl Player {
 
         // Timeout/keep alive handling
         self.tick_client_load_timeout();
+        self.tick_awaiting_teleport();
         // Idle timeout handling
         let now = Instant::now();
         let idle_timeout_minutes = server.player_idle_timeout.load(Ordering::Relaxed);
@@ -5242,7 +5251,7 @@ impl Player {
                         let packet = CRespawn::new(
                             PlayerSpawnData::new(
                                 new_world.dimension.clone(),
-                                biome::hash_seed(new_world.level.seed.0), // seed
+                                biome::client_hashed_seed(new_world.level.seed.0), // seed
                                 self.gamemode.load() as u8,
                                 self.previous_gamemode.load().unwrap_or(self.gamemode.load()) as i8,
                                 false,
@@ -5390,6 +5399,77 @@ impl Player {
         }
     }
 
+    /// Vanilla `ServerPlayer.teleportRelative`: a relative position packet that is not
+    /// cancellable and does not broadcast a rejected target.
+    pub fn teleport_relative(&self, dx: f64, dy: f64, dz: f64) {
+        let entity = &self.living_entity.entity;
+        let target = entity.pos.load() + Vector3::new(dx, dy, dz);
+        let i = self.teleport_id_count.fetch_add(1, Ordering::Relaxed);
+        let teleport_id = i + 1;
+        self.living_entity.entity.set_pos(target);
+        let yaw = entity.yaw.load();
+        let pitch = entity.pitch.load();
+
+        if !matches!(
+            self.client.as_ref(),
+            ClientPlatform::Java(c) if c.version.load() < JavaMinecraftVersion::V_1_9
+        ) {
+            *self
+                .awaiting_teleport
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) =
+                Some((teleport_id.into(), target));
+        }
+
+        match self.client.as_ref() {
+            ClientPlatform::Java(client) => {
+                client.reset_flying_ticks();
+                let packet = CPlayerPosition::new(
+                    teleport_id.into(),
+                    Vector3::new(dx, dy, dz),
+                    Vector3::new(0.0, 0.0, 0.0),
+                    0.0,
+                    0.0,
+                    vec![
+                        PositionFlag::X,
+                        PositionFlag::Y,
+                        PositionFlag::Z,
+                        PositionFlag::YRot,
+                        PositionFlag::XRot,
+                        PositionFlag::DeltaX,
+                        PositionFlag::DeltaY,
+                        PositionFlag::DeltaZ,
+                        PositionFlag::RotateDelta,
+                    ],
+                );
+                if let Ok(data) = client.serialize_packet(&packet) {
+                    client.try_enqueue_packet(data);
+                }
+            }
+            ClientPlatform::Bedrock(client) => self.send_bedrock_teleport(client),
+            ClientPlatform::SimulatedPlayer(_) => {
+                *self
+                    .awaiting_teleport
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+            }
+        }
+
+        entity.world.load().broadcast_to_chunk_except(
+            entity.chunk_pos.load(),
+            &[entity.entity_uuid],
+            &CEntityPositionSync::new(
+                entity.entity_id.into(),
+                target,
+                Vector3::new(0.0, 0.0, 0.0),
+                yaw,
+                pitch,
+                entity.head_yaw.load(),
+                entity.on_ground.load(Ordering::SeqCst),
+            ),
+        );
+    }
+
     /// `MovePlayer` at the current position and rotation, for the own client and watchers
     pub fn bedrock_move_packet(&self, mode: u8, on_ground: bool, tick: u64) -> CBedrockMovePlayer {
         let entity = &self.living_entity.entity;
@@ -5493,14 +5573,14 @@ impl Player {
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner);
                 if current_hand != Some(hand) {
-                    self.living_entity.set_active_hand(hand, stack, 72000);
+                    self.living_entity.replace_active_hand(hand, stack, 72000);
                 }
             }
             (true, None) => {
                 self.living_entity.clear_active_hand();
             }
             (false, Some((hand, stack))) => {
-                self.living_entity.set_active_hand(hand, stack, 72000);
+                self.living_entity.replace_active_hand(hand, stack, 72000);
             }
             (false, None) => {}
         }
@@ -6135,6 +6215,59 @@ impl Player {
                 target.kick(DisconnectReason::Kicked, &kick_reason);
             }
         }
+    }
+
+    /// Vanilla `ServerGamePacketListenerImpl.tick`: a teleport the client has not confirmed after
+    /// 20 ticks is sent again. Without it a lost confirm froze the player's server position for
+    /// good (moves are ignored while awaiting), so every block action was "out of reach".
+    pub fn tick_awaiting_teleport(&self) {
+        let pending = *self
+            .awaiting_teleport
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let Some((id, position)) = pending else {
+            self.awaiting_teleport_ticks.store(0, Ordering::Relaxed);
+            return;
+        };
+        if self.awaiting_teleport_ticks.fetch_add(1, Ordering::Relaxed) + 1 < 20 {
+            return;
+        }
+        self.awaiting_teleport_ticks.store(0, Ordering::Relaxed);
+        let entity = &self.living_entity.entity;
+        self.try_send_client_packet(&CPlayerPosition::new(
+            id,
+            position,
+            Vector3::new(0.0, 0.0, 0.0),
+            entity.yaw.load(),
+            entity.pitch.load(),
+            Vec::new(),
+        ));
+    }
+
+    /// Server-side view used in the out-of-reach warning.
+    #[must_use]
+    pub fn reach_debug(&self, position: &BlockPos) -> String {
+        let pos = self.living_entity.entity.pos.load();
+        let eye = pos.y + self.living_entity.entity.get_eye_height();
+        let b = position.0;
+        let d = ((f64::from(b.x) + 0.5 - pos.x).powi(2)
+            + (f64::from(b.y) + 0.5 - eye).powi(2)
+            + (f64::from(b.z) + 0.5 - pos.z).powi(2))
+        .sqrt();
+        let awaiting = self
+            .awaiting_teleport
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .is_some();
+        format!(
+            "(server pos {:.1}, {:.1}, {:.1}, distance {d:.1}, range {:.1}, awaiting teleport {awaiting} for {} ticks, vehicle {})",
+            pos.x,
+            pos.y,
+            pos.z,
+            self.block_interaction_range(),
+            self.awaiting_teleport_ticks.load(Ordering::Relaxed),
+            self.living_entity.entity.has_vehicle()
+        )
     }
 
     pub fn tick_client_load_timeout(&self) {
@@ -6790,16 +6923,15 @@ impl Player {
 
     pub fn tick_maps(&self, server: &Server) {
         use pumpkin_data::data_component_impl::MapIdImpl;
-        use pumpkin_data::item::Item;
 
         self.tick_inventory_item_components(server);
 
         for hand in Hand::all() {
             let stack = self.inventory().get_stack_in_hand(hand);
 
-            if stack.item.id == Item::FILLED_MAP.id
-                && let Some(map_id_comp) = stack.get_data_component::<MapIdImpl>()
-            {
+            // Any map item with a map id: 26.x explorer maps (woodland_mansion_map, ...) are
+            // their own items, not filled_map.
+            if let Some(map_id_comp) = stack.get_data_component::<MapIdImpl>() {
                 let map_id = map_id_comp.id;
                 if let Some(map_data_arc) = server.map_manager.get_map(map_id)
                     && let Ok(mut map_data) = map_data_arc.try_lock()
@@ -7661,21 +7793,28 @@ impl Player {
         };
 
         if i32::from(sync_id) != packet.sync_id.0 {
-            send_cancellable_blocking! {{
-                server;
-                InventoryClickEvent::new(
-                    self,
-                    window_type,
-                    click_type,
-                    slot,
-                    raw_slot,
-                    None,
-                    cursor_item,
-                    i32::from(hotbar_button),
-                );
-                'after: {}
-                'cancelled: {}
-            }}
+            // Not our window (a plugin menu): hand the raw click to whoever opened it.
+            let mode = match packet.mode {
+                SlotActionType::Pickup => 0,
+                SlotActionType::QuickMove => 1,
+                SlotActionType::Swap => 2,
+                SlotActionType::Clone => 3,
+                SlotActionType::Throw => 4,
+                SlotActionType::QuickCraft => 5,
+                SlotActionType::PickupAll => 6,
+            };
+            let mut event = InventoryClickEvent::new(
+                self,
+                window_type,
+                click_type,
+                slot,
+                raw_slot,
+                None,
+                cursor_item,
+                i32::from(hotbar_button),
+            );
+            event.foreign_window = Some((packet.sync_id.0, mode, i32::from(packet.button)));
+            let _ = server.plugin_manager.fire_blocking(server, event);
             return;
         }
 
@@ -8590,6 +8729,10 @@ impl EntityBase for Player {
                 player_arc.teleport_world(world, position, yaw, pitch).await;
             });
         }
+    }
+
+    fn teleport_relative(&self, dx: f64, dy: f64, dz: f64) {
+        Self::teleport_relative(self, dx, dy, dz);
     }
 
     fn get_entity(&self) -> &Entity {

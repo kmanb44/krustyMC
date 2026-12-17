@@ -389,6 +389,36 @@ impl ActiveBiomeSupplier {
     }
 }
 
+/// The hashed seed sent to clients: a salted value, not the real one.
+///
+/// The real one lets seed-cracker mods (`SeedCrackerX`) check candidate world seeds against it.
+/// Clients only use it for biome colour blending, so any stable value works. The salt has to be
+/// secret per server, or a cracker could salt its candidates the same way.
+#[must_use]
+pub fn client_hashed_seed(seed: u64) -> i64 {
+    hash_seed(seed ^ seed_salt())
+}
+
+/// Random per-server salt kept in `seed_salt` in the working directory, created on first use.
+fn seed_salt() -> u64 {
+    static SALT: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    *SALT.get_or_init(|| {
+        let path = std::path::Path::new("seed_salt");
+        if let Some(salt) = std::fs::read_to_string(path)
+            .ok()
+            .and_then(|text| u64::from_str_radix(text.trim(), 16).ok())
+        {
+            return salt;
+        }
+        let salt: u64 = rand::random();
+        if let Err(e) = std::fs::write(path, format!("{salt:016x}\n")) {
+            // Still safe: the salt only changes at the next start (biome colours shift slightly).
+            tracing::warn!("Could not save seed_salt: {e}");
+        }
+        salt
+    })
+}
+
 #[must_use]
 pub fn hash_seed(seed: u64) -> i64 {
     let mut hasher = Sha256::new();

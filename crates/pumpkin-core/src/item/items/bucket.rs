@@ -274,6 +274,20 @@ fn give_player_bucket_item(player: &Player, hand: Hand, item: &'static Item) {
     player.inventory.set_stack_in_hand(hand, held_stack);
 }
 
+/// What `try_pickup_fluid_at` would give, without changing the world.
+pub(crate) fn peek_fluid_pickup(world: &Arc<World>, block_pos: BlockPos) -> Option<&'static Item> {
+    let (block, state) = world.get_block_and_state_id(&block_pos);
+    if block == &Block::POWDER_SNOW {
+        Some(&Item::POWDER_SNOW_BUCKET)
+    } else if block.is_waterlogged(state) || state == Block::WATER.default_state.id {
+        Some(&Item::WATER_BUCKET)
+    } else if state == Block::LAVA.default_state.id {
+        Some(&Item::LAVA_BUCKET)
+    } else {
+        None
+    }
+}
+
 pub(crate) fn try_pickup_fluid_at(
     world: &Arc<World>,
     block_pos: BlockPos,
@@ -636,7 +650,7 @@ impl ItemBehaviour for EmptyBucketItem {
 
         let block_pos = hit.block_pos;
 
-        let Some(filled_item) = try_pickup_fluid_at(&world, block_pos) else {
+        let Some(filled_item) = peek_fluid_pickup(&world, block_pos) else {
             return;
         };
 
@@ -654,6 +668,10 @@ impl ItemBehaviour for EmptyBucketItem {
             if event.cancelled {
                 return;
             }
+        }
+
+        if try_pickup_fluid_at(&world, block_pos).is_none() {
+            return;
         }
 
         world.play_sound(

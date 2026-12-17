@@ -37,6 +37,9 @@ fn apply_sign_text(
     if event.cancelled {
         return;
     }
+    // Thunder Aces: keep the lines plugins set on the event (e.g. ChestShop's formatting).
+    let lines: [Box<str>; 4] =
+        std::array::from_fn(|i| Box::from(event.lines.get(i).map_or("", String::as_str)));
 
     let sign_text = sign_entity.get_text(is_front);
     sign_text.set_client_messages(&lines);

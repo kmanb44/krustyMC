@@ -540,6 +540,7 @@ impl<S: CommandSource> CommandDispatcher<S> {
         let output = self.execute_input(input, source);
 
         if let Err(error) = output {
+            tracing::info!("Command /{input} failed");
             Self::send_error_to_source(source, error, input);
         }
     }

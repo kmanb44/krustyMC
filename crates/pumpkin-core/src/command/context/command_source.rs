@@ -365,8 +365,17 @@ impl CommandSource {
     }
 
     /// Sends a message to this source.
+    /// Thunder Aces: command output reaches only the player, so log it for the staff watch.
+    fn log_reply(&self, message: &TextComponent) {
+        if let CommandSender::Player(player) = &self.output {
+            let text: String = message.clone().get_text().chars().take(300).collect();
+            tracing::info!("Command reply to {}: {}", player.gameprofile.name, text);
+        }
+    }
+
     pub fn send_message(&self, message: TextComponent) {
         if !self.silent {
+            self.log_reply(&message);
             self.output.send_message(message);
         }
     }
@@ -406,6 +415,7 @@ impl CommandSource {
                 broadcast_to_ops && self.output.should_broadcast_console_to_ops();
 
             if should_send_to_output {
+                self.log_reply(&message);
                 self.output.send_message(message.clone());
             }
             if should_send_to_ops {
@@ -424,6 +434,7 @@ impl CommandSource {
     /// without reporting command failure directly.
     pub fn send_error(&self, error: TextComponent) {
         if !self.silent && self.output.should_track_output() {
+            self.log_reply(&error);
             self.output.send_message(
                 TextComponent::empty()
                     .add_child(error)

@@ -175,17 +175,81 @@ impl PiglinAi {
     }
 
     #[must_use]
-    pub fn get_barter_response_items(piglin: &PiglinEntity) -> Vec<ItemStack> {
-        let world = piglin.mob_entity.living_entity.entity.world.load();
-        let Some(table) = world.get_loot_table("minecraft:gameplay/piglin_bartering") else {
-            return Vec::new();
-        };
-        let params = crate::world::loot::LootContextParameters {
-            world: Some(&world),
-            this_entity: Some(piglin),
-            ..Default::default()
-        };
-        crate::world::loot::generate_loot_from_handle(&table, rand::random(), &params)
+    fn fire_resistance(item: &'static Item) -> ItemStack {
+        ItemStack::new_with_component(
+            1,
+            item,
+            vec![(
+                pumpkin_data::data_component::DataComponent::PotionContents,
+                Some(Box::new(pumpkin_data::data_component_impl::PotionContentsImpl {
+                    potion_id: Some(i32::from(pumpkin_data::potion::Potion::FIRE_RESISTANCE.id)),
+                    custom_color: None,
+                    custom_effects: Vec::new(),
+                    custom_name: None,
+                })),
+            )],
+        )
+    }
+
+    // Thunder Aces: our own table; 0.3.0's loot engine has no enchant_randomly/set_potion, so the
+    // datapack table still gives blank enchanted books and water potions.
+    pub fn get_barter_response_items(_piglin: &PiglinEntity) -> Vec<ItemStack> {
+        let roll = rand::random_range(0..459);
+        match roll {
+            // Vanilla `piglin_bartering`: enchant_randomly soul_speed (level 1..=3) and fire resistance
+            // potions. These used to come out blank ("enchanted book with nothing on it", water potions).
+            0..5 => vec![ItemStack::new_with_component(
+                1,
+                &Item::ENCHANTED_BOOK,
+                vec![(
+                    pumpkin_data::data_component::DataComponent::StoredEnchantments,
+                    Some(Box::new(pumpkin_data::data_component_impl::StoredEnchantmentsImpl {
+                        enchantment: std::borrow::Cow::Owned(vec![(
+                            &pumpkin_data::Enchantment::SOUL_SPEED,
+                            rand::random_range(1..=3),
+                        )]),
+                    })),
+                )],
+            )],
+            5..13 => {
+                let mut boots = ItemStack::new(1, &Item::IRON_BOOTS);
+                boots.enchant(&pumpkin_data::Enchantment::SOUL_SPEED, rand::random_range(1..=3));
+                vec![boots]
+            }
+            13..21 => vec![Self::fire_resistance(&Item::SPLASH_POTION)],
+            21..39 => vec![Self::fire_resistance(&Item::POTION)],
+            39..49 => vec![ItemStack::new(
+                rand::random_range(10..=36),
+                &Item::IRON_NUGGET,
+            )],
+            49..59 => vec![ItemStack::new(
+                rand::random_range(2..=4),
+                &Item::ENDER_PEARL,
+            )],
+            59..79 => vec![ItemStack::new(rand::random_range(3..=9), &Item::STRING)],
+            79..99 => vec![ItemStack::new(rand::random_range(5..=12), &Item::QUARTZ)],
+            99..139 => vec![ItemStack::new(1, &Item::OBSIDIAN)],
+            139..179 => vec![ItemStack::new(
+                rand::random_range(1..=3),
+                &Item::CRYING_OBSIDIAN,
+            )],
+            179..219 => vec![ItemStack::new(1, &Item::FIRE_CHARGE)],
+            219..259 => vec![ItemStack::new(rand::random_range(2..=4), &Item::LEATHER)],
+            259..299 => vec![ItemStack::new(rand::random_range(2..=8), &Item::SOUL_SAND)],
+            299..339 => vec![ItemStack::new(
+                rand::random_range(2..=8),
+                &Item::NETHER_BRICK,
+            )],
+            339..379 => vec![ItemStack::new(
+                rand::random_range(6..=12),
+                &Item::SPECTRAL_ARROW,
+            )],
+            379..419 => vec![ItemStack::new(rand::random_range(8..=16), &Item::GRAVEL)],
+            _ => vec![ItemStack::new(
+                rand::random_range(8..=16),
+                &Item::BLACKSTONE,
+            )],
+        }
     }
 
     #[must_use]

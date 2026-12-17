@@ -1345,4 +1345,20 @@ mod tests {
             .to_stack();
         assert_eq!(stack.patch.len(), 1);
     }
+
+    /// A creative-slot packet a vanilla 26.3 client sent for a filled shulker box (slot i16, then the
+    /// item). Pumpkin used to read a length prefix inside nested item templates and fail on it.
+    const SHULKER_CREATIVE_SLOT: &str = "002401900501004db1011b0194034001004d0101050101004d01010340000001920340000001920340000001920340000001920340000001920340000001920340000001920340000001920340000001bd0a40000001bd0a40000001bd0a40000001a90a40000001a90a40000001a90a40000001b80a40000001b80a40000001b80a400000019204400000019204400000019204400000019204400000019204400000019204400000019204400000019204400000019204400000";
+
+    #[test]
+    #[ignore = "bytes captured from a 26.3 client; 26.4 renumbered data components, recapture with a 26.4 client"]
+    fn vanilla_shulker_box_with_contents_decodes() {
+        let bytes: Vec<u8> = (0..SHULKER_CREATIVE_SLOT.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&SHULKER_CREATIVE_SLOT[i..i + 2], 16).unwrap())
+            .collect();
+        let mut slice = &bytes[2..];
+        ItemStackSerializer::read_length_prefixed_optional(&mut slice).unwrap();
+        assert!(slice.is_empty(), "{} trailing bytes", slice.len());
+    }
 }

@@ -1169,10 +1169,15 @@ impl JavaClient {
                 );
             }
             id if id == SSetCreativeSlot::to_id(version) => {
-                self.handle_set_creative_slot(
-                    player,
-                    SSetCreativeSlot::read(&mut payload, &version)?,
-                )?;
+                // An item Pumpkin can't decode (seen with shulker boxes) drops this packet instead
+                // of kicking the player; the bytes are logged so the decoder can be fixed.
+                match SSetCreativeSlot::read(&mut payload, &version) {
+                    Ok(packet) => self.handle_set_creative_slot(player, packet)?,
+                    Err(e) => {
+                        let hex: String = packet.payload.iter().map(|b| format!("{b:02x}")).collect();
+                        tracing::warn!("Ignored a creative slot packet Pumpkin can't decode ({e}): {hex}");
+                    }
+                }
             }
             id if id == SSwingArm::to_id(version) => {
                 self.handle_swing_arm(server, player, &SSwingArm::read(&mut payload, &version)?);
@@ -1204,8 +1209,8 @@ impl JavaClient {
                 self.handle_cookie_response(&SPCookieResponse::read(&mut payload, &version)?);
             }
             id if id == SCloseContainer::to_id(version) => {
-                let _ = SCloseContainer::read(&mut payload, &version)?;
-                self.handle_close_container(player);
+                let packet = SCloseContainer::read(&mut payload, &version)?;
+                self.handle_close_container(player, packet.window_id.0);
             }
             id if id == SChunkBatch::to_id(version) => {
                 self.handle_chunk_batch(player, &SChunkBatch::read(&mut payload, &version)?);

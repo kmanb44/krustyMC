@@ -254,6 +254,7 @@ impl ToFromWasmEvent for InventoryClickEvent {
             clicked_item: None, // We don't change clicked_item from WASM
             cursor: None,       // We don't change cursor from WASM
             hotbar_button: data.hotbar_button,
+            foreign_window: None,
             cancelled: data.cancelled,
         }
     }

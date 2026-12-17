@@ -3056,7 +3056,11 @@ impl DataComponentCodec<Self> for BannerPatternsImpl {
     fn serialize(&self, seq: &mut impl NetworkWriteExt) -> Result<(), WritingError> {
         seq.write_var_int(&VarInt::from(self.layers.len() as i32))?;
         for layer in &self.layers {
-            seq.write_var_int(&VarInt(0))?;
+            // Holder<BannerPattern>: registry id + 1 (0 would mean an inline pattern with two strings,
+            // which we never sent, so the client failed to decode the packet and disconnected).
+            let pattern = pumpkin_data::banner_pattern::BannerPattern::from_name(&layer.pattern)
+                .unwrap_or(pumpkin_data::banner_pattern::BannerPattern::Base);
+            seq.write_var_int(&VarInt::from(pattern.id() as i32 + 1))?;
             seq.write_var_int(&VarInt::from(layer.color.id() as i32))?;
         }
         Ok(())
@@ -3066,11 +3070,21 @@ impl DataComponentCodec<Self> for BannerPatternsImpl {
         let len = read_count(seq, usize::MAX)?;
         let mut layers = Vec::with_capacity(len.min(MAX_INITIAL_COLLECTION_SIZE));
         for _ in 0..len {
-            let _pattern = seq.get_var_int()?.0;
+            let holder = seq.get_var_int()?.0;
+            let pattern = if holder == 0 {
+                // Inline pattern: asset id, then translation key.
+                let asset = seq.get_str()?.to_string();
+                let _translation_key = seq.get_str()?;
+                asset
+            } else {
+                pumpkin_data::banner_pattern::BannerPattern::all()
+                    .get(holder as usize - 1)
+                    .map_or_else(String::new, |p| format!("minecraft:{}", p.to_name()))
+            };
             let color_id = seq.get_var_int()?.0 as u8;
             let color = pumpkin_data::dye_color::DyeColor::by_id(color_id).unwrap_or_default();
             layers.push(pumpkin_data::data_component_impl::BannerPatternLayer {
-                pattern: String::new(),
+                pattern,
                 color,
             });
         }
@@ -3127,10 +3141,17 @@ impl DataComponentCodec<Self> for PotDecorationsImpl {
 
 impl DataComponentCodec<Self> for ContainerImpl {
     fn serialize(&self, seq: &mut impl NetworkWriteExt) -> Result<(), WritingError> {
-        seq.write_var_int(&VarInt::from(self.items.len() as i32))?;
-        for (_slot, stack) in &self.items {
-            seq.write_bool(true)?;
-            serialize_item_stack_template(stack, seq)?;
+        // One Optional per slot up to the last filled one, so items keep their slots.
+        let len = self.items.iter().map(|(slot, _)| usize::from(*slot) + 1).max().unwrap_or(0);
+        seq.write_var_int(&VarInt::from(len as i32))?;
+        for slot in 0..len {
+            match self.items.iter().find(|(s, _)| usize::from(*s) == slot) {
+                Some((_, stack)) => {
+                    seq.write_bool(true)?;
+                    serialize_item_stack_template(stack, seq)?;
+                }
+                None => seq.write_bool(false)?,
+            }
         }
         Ok(())
     }
@@ -3677,6 +3698,21 @@ mod tests {
         bytes.push(0); // no signature
         bytes.extend_from_slice(&[0, 0, 0, 0]); // no texture, cape, elytra, model
         bytes
+    }
+
+    #[test]
+    fn container_matches_vanilla_wire_format() {
+        // Vanilla: 2 slots, slot 0 empty, slot 1 = item 1 x3 with max_stack_size (id 1) = 16, no
+        // length prefix before the component value.
+        let wire = [2, 0, 1, 1, 3, 1, 0, 1, 16];
+        let mut slice = &wire[..];
+        let decoded = ContainerImpl::deserialize(&mut slice).unwrap();
+        assert!(slice.is_empty(), "{} trailing bytes", slice.len());
+        assert_eq!(decoded.items.len(), 1);
+        assert_eq!(decoded.items[0].0, 1);
+        let mut encoded = Vec::new();
+        decoded.serialize(&mut encoded).unwrap();
+        assert_eq!(encoded, wire);
     }
 
     #[test]

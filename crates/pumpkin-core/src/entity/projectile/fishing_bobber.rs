@@ -157,6 +157,8 @@ impl FishingBobberEntity {
         let entity = self.get_entity();
         let world = entity.world.load();
         self.owner.tick(entity);
+        // This tick replaces Entity::tick, which is what sets touching_water; without it the bobber sank and never bit.
+        entity.update_fluid_state(caller);
 
         if self.in_ground.load(Ordering::Relaxed) {
             return;

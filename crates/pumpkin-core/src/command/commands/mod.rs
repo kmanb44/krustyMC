@@ -68,6 +68,7 @@ mod saveon;
 mod say;
 mod schedule;
 mod scoreboard;
+mod buildid;
 mod seed;
 mod setblock;
 mod setidletimeout;
@@ -130,6 +131,7 @@ pub fn default_dispatcher(
     list::register(&mut dispatcher, registry);
     locate::register(&mut dispatcher, registry);
     loot::register(&mut dispatcher, registry);
+    buildid::register(&mut dispatcher, registry);
     seed::register(&mut dispatcher, registry);
     saveall::register(&mut dispatcher, registry);
     saveoff::register(&mut dispatcher, registry);

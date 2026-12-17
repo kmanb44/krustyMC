@@ -525,7 +525,9 @@ impl World {
         drop(chunk_loading);
 
         Self {
-            uuid: Uuid::new_v4(),
+            // Stable across restarts: Bukkit plugins save the world UUID (homes, warps) and a new
+            // random one each boot left their saved locations pointing at no world.
+            uuid: Uuid::new_v3(&Uuid::NAMESPACE_OID, dimension.minecraft_name.as_bytes()),
             level,
             level_info,
             players: ArcSwap::new(Arc::new(Vec::new())),
@@ -653,6 +655,9 @@ impl World {
         for pos in newly_active {
             loaded_for_poi.insert(pos);
             if self.level.is_chunk_loaded(&pos) && tracker.loaded_active_chunks.insert(pos) {
+                // Thunder Aces: wake ticks it was loaded with (lava not flowing); only near players, so
+                // Chunky pregen doesn't run worldgen fluid ticks everywhere
+                self.level.track_loaded_chunk_ticks(&pos);
                 migrations.push(pos);
             }
         }
@@ -664,6 +669,7 @@ impl World {
                         && self.level.is_chunk_loaded(&pos)
                         && tracker.loaded_active_chunks.insert(pos)
                     {
+                        self.level.track_loaded_chunk_ticks(&pos);
                         migrations.push(pos);
                     }
                 }
@@ -2583,6 +2589,35 @@ impl World {
             if level_time.world_age % 100 == 0 {
                 self.level.should_unload.store(true, Relaxed);
                 let mut cleaned_chunks = self.level.clean_memory();
+                // Entities spawned in a chunk nobody watches (structure entities of chunks
+                // generated for a plugin or a pregen) never enter `loaded_entity_chunks`, so
+                // `clean_memory` never lists their chunk and they stayed live forever: 16k
+                // mineshaft minecarts after a 10k pregen, all walked by the entity tracker
+                // every tick. Save and unload them like any other unwatched chunk.
+                let mut listed: FxHashSet<Vector2<i32>> = cleaned_chunks.iter().copied().collect();
+                listed.extend(
+                    self.forced_chunks
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .iter()
+                        .copied(),
+                );
+                listed.extend(
+                    self.game_test_forced_chunks
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .keys()
+                        .copied(),
+                );
+                for entity in self.entities.load().iter() {
+                    if entity.get_player().is_some() {
+                        continue;
+                    }
+                    let pos = saved_chunk_pos(entity.as_ref());
+                    if !self.level.is_chunk_watched(&pos) && listed.insert(pos) {
+                        cleaned_chunks.push(pos);
+                    }
+                }
                 if !cleaned_chunks.is_empty() {
                     let world_clone = self.clone();
                     if let Some(server) = self.server.upgrade() {
@@ -4340,7 +4375,7 @@ impl World {
                 false,
                 PlayerSpawnData::new(
                     self.dimension.clone(),
-                    biome::hash_seed(self.level.seed.0), // seed
+                    biome::client_hashed_seed(self.level.seed.0), // seed
                     gamemode as u8,
                     player
                         .previous_gamemode
@@ -5201,7 +5236,7 @@ impl World {
             .send_client_packet(&CRespawn::new(
                 PlayerSpawnData::new(
                     target_world.dimension.clone(),
-                    biome::hash_seed(target_world.level.seed.0),
+                    biome::client_hashed_seed(target_world.level.seed.0),
                     player.gamemode.load() as u8,
                     player.gamemode.load() as i8,
                     false,
@@ -8894,8 +8929,19 @@ impl World {
             self.save_block_entities(chunk_pos);
         }
 
-        if let Ok(mut portal_poi) = self.portal_poi.try_lock() {
-            let _ = portal_poi.save_all();
+        // Thunder Aces: try_lock skipped this save whenever villager AI or a portal search held the lock,
+        // so portals built since the last save were forgotten on restart and trips made new portals
+        // instead of linking. The lock is only held briefly; wait for it.
+        if let Err(err) = self
+            .portal_poi
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .save_all()
+        {
+            tracing::warn!("Failed to save POI data: {err:?}");
+        }
+        if let Some(server) = self.server.upgrade() {
+            server.map_manager.save_changed();
         }
 
         {

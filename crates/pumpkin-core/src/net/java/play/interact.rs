@@ -117,8 +117,12 @@ impl JavaClient {
                                 return;
                             }
                             let before = stack.clone();
-                            let native_interaction =
-                                event.target.interact_with_hand(player, &mut stack, hand);
+                            let native_interaction = event.target.interact_with_hand_at(
+                                player,
+                                &mut stack,
+                                hand,
+                                interact.target_position,
+                            );
                             let mut interacted = native_interaction
                                 .unwrap_or_else(|| event.target.interact(player, &mut stack));
                             let item_id = before.item.id;
@@ -163,7 +167,18 @@ impl JavaClient {
                                     );
                                 }
                             }
-                            player.inventory().set_stack_in_hand(hand, stack);
+                            player.inventory().set_stack_in_hand(hand, stack.clone());
+                            if !stack.are_equal(&before) {
+                                let slot_index = match hand {
+                                    Hand::Right => {
+                                        player.inventory().get_selected_slot() as usize
+                                    }
+                                    Hand::Left => {
+                                        pumpkin_inventory::player::player_inventory::PlayerInventory::OFF_HAND_SLOT
+                                    }
+                                };
+                                player.sync_hand_slot(slot_index, stack);
+                            }
                         }
                     }
                 }
@@ -175,13 +190,13 @@ impl JavaClient {
                 PlayerInteractUnknownEntityEvent::new(player, entity_id.0, action);
 
                 'after: {
+                    // Unknown to Pumpkin, e.g. an entity a Java plugin shows only through packets: ignore, don't kick.
                     if event.action == ActionType::Attack {
-                        error!(
-                            "Player id {} interacted with entity id {}, which was not found.",
+                        debug!(
+                            "Player id {} attacked entity id {}, which Pumpkin doesn't know",
                             player.entity_id(),
                             event.entity_id
                         );
-                        self.try_kick(&TextComponent::translate_cross(translation::java::MULTIPLAYER_DISCONNECT_INVALID_ENTITY_ATTACKED, translation::java::MULTIPLAYER_DISCONNECT_INVALID_ENTITY_ATTACKED, []));
                     }
                 }
             }}

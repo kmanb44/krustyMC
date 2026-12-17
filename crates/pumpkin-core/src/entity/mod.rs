@@ -421,6 +421,14 @@ pub trait EntityBase: Send + Sync + std::any::Any {
         self.get_entity().teleport(position, yaw, pitch, &world);
     }
 
+    /// Vanilla `Entity.teleportRelative`: move by a delta without a cancellable teleport.
+    fn teleport_relative(&self, dx: f64, dy: f64, dz: f64) {
+        let entity = self.get_entity();
+        let target = entity.pos.load() + Vector3::new(dx, dy, dz);
+        let world = entity.world.load_full();
+        self.teleport(target, None, None, world);
+    }
+
     /// Vanilla `Entity.canUsePortal(false)`: whether this entity may enter a portal.
     fn can_use_portal(&self) -> bool {
         let entity = self.get_entity();
@@ -1039,6 +1047,16 @@ pub trait EntityBase: Send + Sync + std::any::Any {
         hand: pumpkin_util::Hand,
     ) -> Option<bool> {
         interact_with_shears(self, player, item_stack, hand)
+    }
+
+    fn interact_with_hand_at(
+        &self,
+        player: &Arc<Player>,
+        item_stack: &mut ItemStack,
+        hand: pumpkin_util::Hand,
+        _position: Option<Vector3<f64>>,
+    ) -> Option<bool> {
+        self.interact_with_hand(player, item_stack, hand)
     }
 
     fn set_on_fire_for(&self, seconds: f32) {
@@ -6678,6 +6696,25 @@ impl Entity {
 
             // Phase 2: Teleport to safety (unblocks movement)
             if let Some(player) = passenger.get_player() {
+                // Thunder Aces: tell everyone else where the player really is now. Players' own
+                // moves are broadcast as deltas from the server-side position, so without an
+                // absolute sync here observers keep the old riding position as their base and see
+                // the player offset (walking through walls) until they relog. Mirrors
+                // `Player::teleport`.
+                passenger_entity.last_sent_pos.store(dismount_pos);
+                world.broadcast_to_chunk_except(
+                    passenger_entity.chunk_pos.load(),
+                    &[passenger_entity.entity_uuid],
+                    &CEntityPositionSync::new(
+                        passenger_entity.entity_id.into(),
+                        dismount_pos,
+                        Vector3::new(0.0, 0.0, 0.0),
+                        passenger_entity.yaw.load(),
+                        passenger_entity.pitch.load(),
+                        passenger_entity.head_yaw.load(),
+                        passenger_entity.on_ground.load(Ordering::SeqCst),
+                    ),
+                );
                 if let Some(id) = teleport_id {
                     player.get_entity().set_pos(dismount_pos);
                     // Update awaiting_teleport with the real dismount position

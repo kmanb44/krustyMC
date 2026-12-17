@@ -22,8 +22,9 @@ impl JavaClient {
                 Status::StartedDigging => {
                     if !player.can_interact_with_block_at(&player_action.position, 1.0) {
                         warn!(
-                            "Player {0} tried to interact with block out of reach at {1}",
-                            player.gameprofile.name, player_action.position
+                            "Player {0} tried to interact with block out of reach at {1} {2}",
+                            player.gameprofile.name, player_action.position,
+                            player.reach_debug(&player_action.position)
                         );
                         self.update_sequence(player_action.sequence.0);
                         return;
@@ -163,8 +164,9 @@ impl JavaClient {
                 Status::CancelledDigging => {
                     if !player.can_interact_with_block_at(&player_action.position, 1.0) {
                         warn!(
-                            "Player {0} tried to interact with block out of reach at {1}",
-                            player.gameprofile.name, player_action.position
+                            "Player {0} tried to interact with block out of reach at {1} {2}",
+                            player.gameprofile.name, player_action.position,
+                            player.reach_debug(&player_action.position)
                         );
                         self.update_sequence(player_action.sequence.0);
                         return;
@@ -195,8 +197,9 @@ impl JavaClient {
                     let location = player_action.position;
                     if !player.can_interact_with_block_at(&location, 1.0) {
                         warn!(
-                            "Player {0} tried to interact with block out of reach at {1}",
-                            player.gameprofile.name, player_action.position
+                            "Player {0} tried to interact with block out of reach at {1} {2}",
+                            player.gameprofile.name, player_action.position,
+                            player.reach_debug(&player_action.position)
                         );
                         self.update_sequence(player_action.sequence.0);
                         return;

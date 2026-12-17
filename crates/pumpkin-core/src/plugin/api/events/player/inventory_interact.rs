@@ -35,6 +35,10 @@ pub struct InventoryClickEvent {
 
     /// If the `ClickType` is `NUMBER_KEY`, this field will return the index of the pressed key (0-8).
     pub hotbar_button: i32,
+
+    /// Set for clicks in a window Pumpkin did not open (e.g. a plugin menu): (window id, raw click mode,
+    /// raw button), so the owner of that window can apply the click itself.
+    pub foreign_window: Option<(i32, i32, i32)>,
 }
 
 impl InventoryClickEvent {
@@ -74,6 +78,7 @@ impl InventoryClickEvent {
             clicked_item,
             cursor,
             hotbar_button,
+            foreign_window: None,
             cancelled: false,
         }
     }

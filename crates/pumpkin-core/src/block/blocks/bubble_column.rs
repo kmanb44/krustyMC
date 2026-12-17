@@ -132,6 +132,16 @@ fn schedule_reconcile(world: &Arc<World>, position: BlockPos, delay: u8) {
     world.schedule_block_tick(&Block::BUBBLE_COLUMN, position, delay, TickPriority::Normal);
 }
 
+/// Thunder Aces: soul sand / magma start a column in the source water above them when they are placed or that
+/// water changes (vanilla does this from the support block). Without it, building soul sand under existing water,
+/// or placing a source into flowing water above it, never made a bubble elevator.
+pub(crate) fn support_changed(world: &Arc<World>, support_pos: BlockPos) {
+    let above = support_pos.up();
+    if is_source_water(world, above) {
+        schedule_reconcile(world, above, CREATE_DELAY_TICKS);
+    }
+}
+
 fn bubble_column_vertical_velocity(
     current_y: f64,
     kind: BubbleColumnKind,
@@ -242,13 +252,13 @@ impl BlockBehaviour for BubbleColumnBlock {
     fn on_neighbor_update(&self, args: OnNeighborUpdateArgs<'_>) {
         {
             let state = args.world.get_block_state_id(args.position);
+            // Thunder Aces: look at the block actually below; `source_block` is the old block there
+            // (air/dirt when soul sand was just placed), so the old check never matched.
+            let below = args.world.get_block(&args.position.down());
+            let below_supports = below == &Block::BUBBLE_COLUMN || kind_from_support(below).is_some();
             if args.block == &Block::BUBBLE_COLUMN {
                 schedule_reconcile(args.world, *args.position, REMOVE_DELAY_TICKS);
-            } else if args.block == &Block::WATER
-                && is_source_water_state(state)
-                && (args.source_block == &Block::BUBBLE_COLUMN
-                    || kind_from_support(args.source_block).is_some())
-            {
+            } else if args.block == &Block::WATER && is_source_water_state(state) && below_supports {
                 schedule_reconcile(args.world, *args.position, CREATE_DELAY_TICKS);
             }
         }

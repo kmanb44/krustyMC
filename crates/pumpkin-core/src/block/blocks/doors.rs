@@ -406,6 +406,12 @@ impl BlockBehaviour for DoorBlock {
         }
 
         let door_props = DoorProperties::from_state_id(args.old_state_id);
+        // Thunder Aces: only the lower half carries the drop. When the upper half goes, leave the lower one to
+        // `broken` / the shape update, which drop it in survival; removing it here with SKIP_DROPS meant doors
+        // broken from the (usually targeted) upper half dropped nothing.
+        if door_props.half == DoubleBlockHalf::Upper {
+            return;
+        }
         let other_half_pos = match door_props.half {
             DoubleBlockHalf::Upper => args.position.down(),
             DoubleBlockHalf::Lower => args.position.up(),

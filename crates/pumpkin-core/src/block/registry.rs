@@ -646,6 +646,47 @@ impl BlockRegistry {
         let clicked_block_pos = BlockPos(location.0);
         let (clicked_block, clicked_block_state) = world.get_block_and_state(&clicked_block_pos);
 
+        // Vanilla ScaffoldingBlockItem.updatePlacementContext: clicking scaffolding with
+        // scaffolding extends the column up, or sideways when clicking its top or sneaking.
+        if placed_block == &Block::SCAFFOLDING && clicked_block == &Block::SCAFFOLDING {
+            use pumpkin_data::HorizontalFacingExt;
+            let entity = player.get_entity();
+            let dir = if entity.is_sneaking() {
+                if use_item_on.inside_block { face.opposite() } else { face }
+            } else if face == BlockDirection::Up {
+                entity.get_horizontal_facing().to_block_direction()
+            } else {
+                BlockDirection::Up
+            };
+            let min_y = world.dimension.min_y;
+            let max_y = min_y + world.dimension.height;
+            let mut pos = clicked_block_pos.offset(dir.to_offset());
+            let mut horizontal_steps = 0;
+            while horizontal_steps < 7 {
+                if pos.0.y < min_y || pos.0.y >= max_y {
+                    return None;
+                }
+                let (block, state) = world.get_block_and_state(&pos);
+                if block != &Block::SCAFFOLDING {
+                    if !can_replace_with_other_block(block, state) {
+                        return None;
+                    }
+                    let replacing = if block == &Block::WATER {
+                        use pumpkin_data::block_properties::WaterLikeProperties;
+                        BlockIsReplacing::Water(WaterLikeProperties::from_state_id(state.id).level)
+                    } else {
+                        BlockIsReplacing::None
+                    };
+                    return Some((pos, dir.opposite(), replacing));
+                }
+                pos = pos.offset(dir.to_offset());
+                if dir.is_horizontal() {
+                    horizontal_steps += 1;
+                }
+            }
+            return None;
+        }
+
         let replace_clicked_block = if clicked_block == placed_block {
             self.can_update_at(
                 world,
