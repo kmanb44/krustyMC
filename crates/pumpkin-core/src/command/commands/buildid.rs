@@ -11,7 +11,8 @@ use std::fmt::Write as _;
 use std::io::Read;
 use std::sync::OnceLock;
 
-const DESCRIPTION: &str = "Shows the SHA-256 of the running pumpkin binary and PatchBukkit library.";
+const DESCRIPTION: &str =
+    "Shows the SHA-256 of the running pumpkin binary and PatchBukkit library.";
 const PERMISSION: &str = "minecraft:command.buildid";
 
 fn sha256_file(path: &str) -> Option<String> {
@@ -27,7 +28,7 @@ fn sha256_file(path: &str) -> Option<String> {
     }
     let mut hex = String::with_capacity(64);
     let digest = hasher.finalize();
-    for byte in digest.iter() {
+    for byte in &digest {
         let _ = write!(hex, "{byte:02x}");
     }
     Some(hex)
@@ -39,7 +40,7 @@ fn running_binary() -> &'static str {
     HASH.get_or_init(|| sha256_file("/proc/self/exe").unwrap_or_else(|| "unavailable".into()))
 }
 
-/// The PatchBukkit library mapped into this process, if loaded.
+/// The `PatchBukkit` library mapped into this process, if loaded.
 fn patchbukkit_library() -> String {
     static HASH: OnceLock<String> = OnceLock::new();
     HASH.get_or_init(|| {

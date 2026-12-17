@@ -3083,10 +3083,7 @@ impl DataComponentCodec<Self> for BannerPatternsImpl {
             };
             let color_id = seq.get_var_int()?.0 as u8;
             let color = pumpkin_data::dye_color::DyeColor::by_id(color_id).unwrap_or_default();
-            layers.push(pumpkin_data::data_component_impl::BannerPatternLayer {
-                pattern,
-                color,
-            });
+            layers.push(pumpkin_data::data_component_impl::BannerPatternLayer { pattern, color });
         }
         Ok(Self { layers })
     }
@@ -3141,16 +3138,26 @@ impl DataComponentCodec<Self> for PotDecorationsImpl {
 
 impl DataComponentCodec<Self> for ContainerImpl {
     fn serialize(&self, seq: &mut impl NetworkWriteExt) -> Result<(), WritingError> {
-        // One Optional per slot up to the last filled one, so items keep their slots.
-        let len = self.items.iter().map(|(slot, _)| usize::from(*slot) + 1).max().unwrap_or(0);
-        seq.write_var_int(&VarInt::from(len as i32))?;
-        for slot in 0..len {
-            match self.items.iter().find(|(s, _)| usize::from(*s) == slot) {
-                Some((_, stack)) => {
-                    seq.write_bool(true)?;
-                    serialize_item_stack_template(stack, seq)?;
-                }
-                None => seq.write_bool(false)?,
+        // Vanilla sends a list of optional stacks where the index is the slot, so empty
+        // slots before the last item must be sent as `false` to keep items in their slots.
+        let mut slots: Vec<Option<&pumpkin_data::item_stack::ItemStack>> = Vec::new();
+        for (slot, stack) in &self.items {
+            if stack.is_empty() {
+                continue;
+            }
+            let slot = usize::from(*slot);
+            if slot >= slots.len() {
+                slots.resize(slot + 1, None);
+            }
+            slots[slot] = Some(stack);
+        }
+        seq.write_var_int(&VarInt::from(slots.len() as i32))?;
+        for stack in slots {
+            if let Some(stack) = stack {
+                seq.write_bool(true)?;
+                serialize_item_stack_template(stack, seq)?;
+            } else {
+                seq.write_bool(false)?;
             }
         }
         Ok(())

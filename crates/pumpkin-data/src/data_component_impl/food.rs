@@ -600,11 +600,24 @@ mod thunder_potion_tests {
 
     #[test]
     fn potion_is_saved_by_name_and_reads_back() {
-        let potion = PotionContentsImpl { potion_id: Some(41), custom_color: None, custom_effects: Vec::new(), custom_name: None };
+        let potion = PotionContentsImpl {
+            potion_id: Some(41),
+            custom_color: None,
+            custom_effects: Vec::new(),
+            custom_name: None,
+        };
         let tag = potion.write_data();
-        let name = tag.extract_compound().unwrap().get_string("potion").unwrap().to_string();
+        let name = tag
+            .extract_compound()
+            .unwrap()
+            .get_string("potion")
+            .unwrap()
+            .to_string();
         assert_eq!(name, "minecraft:long_slow_falling");
-        assert_eq!(PotionContentsImpl::read_data(&tag).unwrap().potion_id, Some(41));
+        assert_eq!(
+            PotionContentsImpl::read_data(&tag).unwrap().potion_id,
+            Some(41)
+        );
     }
 }
 
@@ -665,7 +678,10 @@ impl DataComponentImpl for PotionContentsImpl {
         let mut compound = NbtCompound::new();
         if let Some(potion_id) = self.potion_id {
             // Thunder Aces: vanilla saves the potion by name; the bare registry int made Paper reject the item.
-            match u8::try_from(potion_id).ok().and_then(crate::potion::Potion::from_id) {
+            match u8::try_from(potion_id)
+                .ok()
+                .and_then(crate::potion::Potion::from_id)
+            {
                 Some(potion) => compound.put_string("potion", format!("minecraft:{}", potion.name)),
                 None => compound.put_int("potion", potion_id),
             }

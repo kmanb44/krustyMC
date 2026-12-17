@@ -371,7 +371,7 @@ impl Server {
             listing,
             branding: CachedBranding::new(),
             bossbars: std::sync::Mutex::new(CustomBossbars::new()),
-            map_manager: MapManager::with_world_folder(world_path.clone()),
+            map_manager: MapManager::with_world_folder(&world_path),
             defaultgamemode,
             player_data_storage,
             command_storage: std::sync::Mutex::new(std::collections::HashMap::new()),
@@ -888,6 +888,10 @@ impl Server {
         world: Arc<World>,
         config: Option<PlayerConfig>,
     ) -> Option<(Arc<Player>, Arc<World>)> {
+        // `CLogin` goes first, like vanilla `placeNewPlayer`: the client has no level or player
+        // until then. Login handlers (Bukkit ability/gamemode syncs) and broadcasts send play
+        // packets from here on, and any of those arriving first is a client protocol error.
+        world.send_java_login(&player, self);
         send_cancellable_blocking! {{
             self;
             &mut PlayerLoginEvent::new(player.clone(), TextComponent::text("You have been kicked from the server"));

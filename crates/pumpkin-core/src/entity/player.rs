@@ -3081,27 +3081,27 @@ impl Player {
             return;
         }
 
-        let mut final_lines: [Box<str>; 4] = lines.map(Box::<str>::from);
-        if let Some(player_arc) = world.get_player_by_uuid(self.gameprofile.id) {
-            let event = crate::plugin::api::events::block::sign_change::SignChangeEvent::new(
+        let final_lines: [Box<str>; 4] = if let Some(player_arc) =
+            world.get_player_by_uuid(self.gameprofile.id)
+        {
+            let mut event = crate::plugin::api::events::block::sign_change::SignChangeEvent::new(
                 world.clone(),
                 player_arc,
                 location,
                 lines.map(str::to_owned).into(),
                 is_front_text,
             );
-            let event = if let Some(server) = world.server.upgrade() {
-                server.plugin_manager.fire_blocking(&server, event)
-            } else {
-                event
-            };
+            if let Some(server) = world.server.upgrade() {
+                event = server.plugin_manager.fire_blocking(&server, event);
+            }
             if event.cancelled {
                 return;
             }
-            // Thunder Aces: keep the lines plugins set on the event (e.g. ChestShop's formatting).
-            final_lines =
-                std::array::from_fn(|i| Box::from(event.lines.get(i).map_or("", String::as_str)));
-        }
+            // Keep the lines plugins set on the event (e.g. ChestShop's formatting).
+            std::array::from_fn(|i| Box::from(event.lines.get(i).map_or("", String::as_str)))
+        } else {
+            lines.map(Box::<str>::from)
+        };
 
         sign_entity
             .get_text(is_front_text)
@@ -3605,6 +3605,29 @@ impl Player {
         };
 
         let view_distance = self.watched_section.load().view_distance;
+        // krusty diagnostics: report the chunk sender state every 2s while chunks are queued.
+        if self.tick_counter.load(Ordering::Relaxed) % 40 == 0 {
+            match self.chunk_sender.try_lock() {
+                Ok(sender) if !sender.pending_chunks.is_empty() => {
+                    let awaiting = self
+                        .awaiting_teleport
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .map(|(id, _)| id.0);
+                    warn!(
+                        "[krusty-chunks] {} center={:?} view={} awaiting_tp={:?} loaded={} {}",
+                        self.gameprofile.name,
+                        player_chunk,
+                        view_distance,
+                        awaiting,
+                        self.has_client_loaded(),
+                        sender.debug_summary()
+                    );
+                }
+                Ok(_) => {}
+                Err(_) => warn!("[krusty-chunks] {} sender lock busy", self.gameprofile.name),
+            }
+        }
         let prepared_batch = if matches!(self.client.as_ref(), ClientPlatform::SimulatedPlayer(_)) {
             None
         } else {

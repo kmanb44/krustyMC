@@ -652,7 +652,11 @@ impl BlockRegistry {
             use pumpkin_data::HorizontalFacingExt;
             let entity = player.get_entity();
             let dir = if entity.is_sneaking() {
-                if use_item_on.inside_block { face.opposite() } else { face }
+                if use_item_on.inside_block {
+                    face.opposite()
+                } else {
+                    face
+                }
             } else if face == BlockDirection::Up {
                 entity.get_horizontal_facing().to_block_direction()
             } else {

@@ -385,3 +385,11 @@ rustls = { version = "0.23.49", default-features = false, features = [
 zip = { version = "9.9", default-features = false, features = [
     "deflate-flate2",
 ] }
+
+
+# krustyMC: arc-swap with a per-value lock as the default strategy. Native plugins link their
+# own copy of arc-swap, and the upstream strategy's global debt list is not shared between the
+# copies, which frees values a plugin is still reading. See vendor/arc-swap/src/strategy/mod.rs.
+# Native plugins must apply the same patch (PatchBukkit does).
+[patch.crates-io]
+arc-swap = { path = "vendor/arc-swap" }

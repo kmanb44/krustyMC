@@ -181,12 +181,16 @@ impl PiglinAi {
             item,
             vec![(
                 pumpkin_data::data_component::DataComponent::PotionContents,
-                Some(Box::new(pumpkin_data::data_component_impl::PotionContentsImpl {
-                    potion_id: Some(i32::from(pumpkin_data::potion::Potion::FIRE_RESISTANCE.id)),
-                    custom_color: None,
-                    custom_effects: Vec::new(),
-                    custom_name: None,
-                })),
+                Some(Box::new(
+                    pumpkin_data::data_component_impl::PotionContentsImpl {
+                        potion_id: Some(i32::from(
+                            pumpkin_data::potion::Potion::FIRE_RESISTANCE.id,
+                        )),
+                        custom_color: None,
+                        custom_effects: Vec::new(),
+                        custom_name: None,
+                    },
+                )),
             )],
         )
     }
@@ -203,17 +207,22 @@ impl PiglinAi {
                 &Item::ENCHANTED_BOOK,
                 vec![(
                     pumpkin_data::data_component::DataComponent::StoredEnchantments,
-                    Some(Box::new(pumpkin_data::data_component_impl::StoredEnchantmentsImpl {
-                        enchantment: std::borrow::Cow::Owned(vec![(
-                            &pumpkin_data::Enchantment::SOUL_SPEED,
-                            rand::random_range(1..=3),
-                        )]),
-                    })),
+                    Some(Box::new(
+                        pumpkin_data::data_component_impl::StoredEnchantmentsImpl {
+                            enchantment: std::borrow::Cow::Owned(vec![(
+                                &pumpkin_data::Enchantment::SOUL_SPEED,
+                                rand::random_range(1..=3),
+                            )]),
+                        },
+                    )),
                 )],
             )],
             5..13 => {
                 let mut boots = ItemStack::new(1, &Item::IRON_BOOTS);
-                boots.enchant(&pumpkin_data::Enchantment::SOUL_SPEED, rand::random_range(1..=3));
+                boots.enchant(
+                    &pumpkin_data::Enchantment::SOUL_SPEED,
+                    rand::random_range(1..=3),
+                );
                 vec![boots]
             }
             13..21 => vec![Self::fire_resistance(&Item::SPLASH_POTION)],

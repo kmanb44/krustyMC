@@ -1,8 +1,8 @@
 use crate::entity::player::Player;
 use dashmap::DashMap;
 use pumpkin_data::dimension::Dimension;
-use pumpkin_util::math::{position::BlockPos, vector2::Vector2};
 use pumpkin_nbt::{compound::NbtCompound, tag::NbtTag};
+use pumpkin_util::math::{position::BlockPos, vector2::Vector2};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
@@ -29,7 +29,7 @@ impl MapManager {
     }
 
     #[must_use]
-    pub fn with_world_folder(world: PathBuf) -> Self {
+    pub fn with_world_folder(world: &std::path::Path) -> Self {
         Self {
             maps: DashMap::new(),
             folder: Some(world.join("data").join("minecraft").join("maps")),
@@ -37,7 +37,9 @@ impl MapManager {
     }
 
     fn map_path(&self, id: i32) -> Option<PathBuf> {
-        self.folder.as_ref().map(|f| f.join(format!("map_{id}.dat")))
+        self.folder
+            .as_ref()
+            .map(|f| f.join(format!("map_{id}.dat")))
     }
 
     #[must_use]

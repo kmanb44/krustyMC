@@ -33,6 +33,7 @@ impl BlockBehaviour for VaultBlock {
         args.world.add_block_entity(Arc::new(entity));
     }
 
+    #[allow(clippy::too_many_lines)]
     fn use_with_item(&self, args: UseWithItemArgs<'_>) -> BlockActionResult {
         if args.item_stack.is_empty() {
             return BlockActionResult::PassToDefaultBlockAction;
@@ -46,14 +47,13 @@ impl BlockBehaviour for VaultBlock {
         }
 
         // Generated vaults may have no block entity (only `placed` made one); create it on first use.
-        let block_entity = match args.world.get_block_entity(args.position) {
-            Some(entity) => entity,
-            None => {
-                let entity: Arc<dyn crate::block::entities::BlockEntity> =
-                    Arc::new(VaultBlockEntity::new(*args.position));
-                args.world.add_block_entity(entity.clone());
-                entity
-            }
+        let block_entity = if let Some(entity) = args.world.get_block_entity(args.position) {
+            entity
+        } else {
+            let entity: Arc<dyn crate::block::entities::BlockEntity> =
+                Arc::new(VaultBlockEntity::new(*args.position));
+            args.world.add_block_entity(entity.clone());
+            entity
         };
         let Some(vault_entity) = block_entity.as_any().downcast_ref::<VaultBlockEntity>() else {
             return BlockActionResult::PassToDefaultBlockAction;

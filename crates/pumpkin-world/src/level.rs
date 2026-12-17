@@ -854,9 +854,8 @@ impl Level {
                     }
                 }
             }
-            match timeout(std::time::Duration::from_millis(500), &mut recv).await {
-                Ok(res) => break res.unwrap_or_else(|_| ChunkData::empty_sync(pos.x, pos.y)),
-                Err(_) => continue,
+            if let Ok(res) = timeout(std::time::Duration::from_millis(500), &mut recv).await {
+                break res.unwrap_or_else(|_| ChunkData::empty_sync(pos.x, pos.y));
             }
         };
 

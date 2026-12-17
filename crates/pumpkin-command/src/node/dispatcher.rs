@@ -234,6 +234,20 @@ impl<S: CommandSource> CommandDispatcher<S> {
         name
     }
 
+    /// A plugin command takes over a built-in's name, like on Bukkit: the built-in moves to
+    /// `minecraft:<name>` instead of being merged with the plugin's node (where the plugin's
+    /// greedy argument won, so e.g. `EssentialsX` `/kill @e` answered "Player not found" and
+    /// vanilla `/kill` was unreachable).
+    fn move_builtin_to_namespace(&mut self, name: &str) {
+        let Some(existing) = self.tree.get(name) else {
+            return;
+        };
+        if self.tree[existing].meta.source.is_none() && !name.contains(':') {
+            self.tree
+                .rename_root_command(name, format!("minecraft:{name}"));
+        }
+    }
+
     /// Extracts the command name (the first whitespace-separated token) from a
     /// raw input string.
     fn command_name(input: &str) -> &str {
@@ -259,6 +273,9 @@ impl<S: CommandSource> CommandDispatcher<S> {
         node.meta.literal = name.clone().into();
         node.meta.literal_lowercase.clone_from(&name);
         self.reactivate_plugin_command(&name);
+        if node.meta.source.is_some() {
+            self.move_builtin_to_namespace(&name);
+        }
         let main_node_id = self.tree.add_child_to_root(node);
 
         // For double-slash or slash-prefixed commands (e.g. //set or /set),
@@ -314,6 +331,7 @@ impl<S: CommandSource> CommandDispatcher<S> {
 
         let main_node = &self.tree[main_node_id];
         let description = &main_node.meta.description;
+        let source = main_node.meta.source.clone();
 
         let mut built_nodes = Vec::with_capacity(aliases.len());
 
@@ -331,8 +349,11 @@ impl<S: CommandSource> CommandDispatcher<S> {
             // And we redirect to the node.
             alias = alias.redirect(Redirection::Local(main_node_id.into()));
 
-            // Build the nodes.
-            built_nodes.push(alias.build());
+            // Build the nodes. Aliases share the command's source, so a plugin alias also
+            // displaces a built-in of the same name.
+            let mut built = alias.build();
+            built.meta.source.clone_from(&source);
+            built_nodes.push(built);
         }
 
         for alias in built_nodes {

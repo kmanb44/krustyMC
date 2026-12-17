@@ -140,6 +140,8 @@ pub struct ChunkSender {
     pub desired_rate: f32,
     pub send_quota: f32,
     pub max_in_flight: u16,
+    /// krusty diagnostics: why the last `prepare_batch` sent nothing.
+    pub last_block_reason: &'static str,
 }
 
 impl ChunkSender {
@@ -158,7 +160,24 @@ impl ChunkSender {
             desired_rate: INITIAL_CHUNKS_PER_TICK,
             send_quota: 0.0,
             max_in_flight: 1,
+            last_block_reason: "",
         }
+    }
+
+    /// krusty diagnostics: one-line state summary for stall debugging.
+    #[must_use]
+    pub fn debug_summary(&self) -> String {
+        format!(
+            "pending={} sent={} parked={} in_flight={}/{} rate={:.1} quota={:.1} last_block={}",
+            self.pending_chunks.len(),
+            self.sent_chunks.len(),
+            self.parked_chunks.len(),
+            self.in_flight_batches,
+            self.max_in_flight,
+            self.desired_rate,
+            self.send_quota,
+            self.last_block_reason,
+        )
     }
 
     pub fn reset(&mut self) {
@@ -447,6 +466,7 @@ impl ChunkSender {
 
         if version >= JavaMinecraftVersion::V_1_20_2 && self.in_flight_batches >= self.max_in_flight
         {
+            self.last_block_reason = "waiting_for_ack";
             return None;
         }
 
@@ -454,13 +474,20 @@ impl ChunkSender {
         self.send_quota = (self.send_quota + self.desired_rate).min(max_batch);
 
         if self.send_quota < 1.0 || self.pending_chunks.is_empty() {
+            self.last_block_reason = if self.send_quota < 1.0 {
+                "quota"
+            } else {
+                "nothing_pending"
+            };
             return None;
         }
 
         let candidates = self.collect_sorted_candidates(level, player_chunk, view_distance);
         if candidates.is_empty() {
+            self.last_block_reason = "no_ready_candidates";
             return None;
         }
+        self.last_block_reason = "batch_prepared";
 
         Some(PreparedBatch {
             chunks: candidates,
@@ -611,8 +638,10 @@ impl ChunkSender {
 
         let batch_client = match client {
             ClientPlatform::Java(java_client) if version >= JavaMinecraftVersion::V_1_20_2 => {
-                // Without the start packet the client would get an end packet out of nowhere
-                if !java_client.try_send_packet(&CChunkBatchStart) {
+                // Without the start packet the client would get an end packet out of nowhere.
+                // Batch packets skip `PacketSentEvent`: a plugin that takes a packet over (and
+                // sends it itself) reports it as cancelled, which would stall batch flow control.
+                if !java_client.try_send_packet_unobserved(&CChunkBatchStart) {
                     return Vec::new();
                 }
                 Some(java_client)
@@ -628,7 +657,7 @@ impl ChunkSender {
             // A dropped packet (e.g. cancelled `PacketSentEvent`) never reached the client.
             let queued = match client {
                 ClientPlatform::Java(java_client) => {
-                    java_client.try_enqueue_packet_data(chunk.payload.clone())
+                    java_client.try_enqueue_packet_data_unobserved(chunk.payload.clone())
                 }
                 ClientPlatform::Bedrock(_) => {
                     client.try_enqueue_packet(chunk.payload.clone());
@@ -650,7 +679,7 @@ impl ChunkSender {
         // A started batch is always closed. The client acks every `CChunkBatchEnd` it receives,
         // so only a queued one counts as in flight
         if let Some(java_client) = batch_client
-            && java_client.try_send_packet(&CChunkBatchEnd::new(sent_count as u16))
+            && java_client.try_send_packet_unobserved(&CChunkBatchEnd::new(sent_count as u16))
         {
             self.in_flight_batches = self.in_flight_batches.saturating_add(1);
         }

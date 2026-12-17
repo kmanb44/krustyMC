@@ -53,7 +53,7 @@ impl Slot for LapisSlot {
     }
 }
 
-/// Vanilla EnchantmentMenu slot 0: holds a single item, so a stack of books can't be enchanted at once.
+/// Vanilla `EnchantmentMenu` slot 0: holds a single item, so a stack of books can't be enchanted at once.
 struct EnchantItemSlot(NormalSlot);
 
 impl Slot for EnchantItemSlot {
@@ -107,7 +107,10 @@ impl EnchantingTableScreenHandler {
         };
 
         // Enchanting slots: 0 is item, 1 is lapis
-        handler.add_slot(Arc::new(EnchantItemSlot(NormalSlot::new(inventory.clone(), 0))));
+        handler.add_slot(Arc::new(EnchantItemSlot(NormalSlot::new(
+            inventory.clone(),
+            0,
+        ))));
         handler.add_slot(Arc::new(LapisSlot::new(inventory.clone())));
 
         let player_inventory: Arc<dyn Inventory> = player_inventory.clone();
@@ -403,7 +406,6 @@ impl ScreenHandler for EnchantingTableScreenHandler {
             return false;
         }
 
-
         if !player.is_creative() {
             player.add_experience_levels(-(id + 1));
             lapis_stack.decrement(lapis_cost);
@@ -414,9 +416,13 @@ impl ScreenHandler for EnchantingTableScreenHandler {
             // Vanilla turns the book into an enchanted book holding the enchantments as stored ones.
             let count = item_stack.item_count;
             item_stack = ItemStack::new(count, &Item::ENCHANTED_BOOK);
-            item_stack.set_data_component(pumpkin_data::data_component_impl::StoredEnchantmentsImpl {
-                enchantment: std::borrow::Cow::Owned(enchantments.iter().map(|(e, l)| (*e, *l)).collect()),
-            });
+            item_stack.set_data_component(
+                pumpkin_data::data_component_impl::StoredEnchantmentsImpl {
+                    enchantment: std::borrow::Cow::Owned(
+                        enchantments.iter().map(|(e, l)| (*e, *l)).collect(),
+                    ),
+                },
+            );
         } else {
             for (enchant, level) in enchantments {
                 item_stack.add_enchantment(enchant, level as u16);

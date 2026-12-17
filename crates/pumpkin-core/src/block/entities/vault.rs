@@ -56,7 +56,12 @@ impl BlockEntity for VaultBlockEntity {
             .iter()
             .map(|uuid| {
                 let (a, b) = uuid.as_u64_pair();
-                pumpkin_nbt::tag::NbtTag::IntArray(vec![(a >> 32) as i32, a as i32, (b >> 32) as i32, b as i32])
+                pumpkin_nbt::tag::NbtTag::IntArray(vec![
+                    (a >> 32) as i32,
+                    a as i32,
+                    (b >> 32) as i32,
+                    b as i32,
+                ])
             })
             .collect();
         data.put_list("rewarded_players", rewarded);
@@ -85,7 +90,10 @@ impl BlockEntity for VaultBlockEntity {
 
 fn read_rewarded(nbt: &NbtCompound) -> FxHashSet<Uuid> {
     let mut set = FxHashSet::default();
-    if let Some(list) = nbt.get_compound("server_data").and_then(|d| d.get_list("rewarded_players")) {
+    if let Some(list) = nbt
+        .get_compound("server_data")
+        .and_then(|d| d.get_list("rewarded_players"))
+    {
         for tag in list {
             if let pumpkin_nbt::tag::NbtTag::IntArray(v) = tag
                 && let [a, b, c, d] = v[..]

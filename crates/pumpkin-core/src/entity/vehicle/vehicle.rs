@@ -174,7 +174,10 @@ impl VehicleEntity {
             } else if let Some(item) = pumpkin_data::item::Item::from_registry_key(resource_name) {
                 // Thunder Aces: vanilla boats and minecarts have no loot table; they drop their own item
                 // (VehicleEntity.getDropItem). Breaking a boat dropped nothing.
-                world.drop_stack(&self.entity.block_pos.load(), pumpkin_data::item_stack::ItemStack::new(1, item));
+                world.drop_stack(
+                    &self.entity.block_pos.load(),
+                    pumpkin_data::item_stack::ItemStack::new(1, item),
+                );
             }
         }
     }

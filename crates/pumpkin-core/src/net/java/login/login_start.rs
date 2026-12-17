@@ -49,7 +49,10 @@ impl PendingConnection {
                 login_start.name.into_string(),
                 &proxy.bungeecord.secret,
             ) {
-                Ok((_ip, profile)) => {
+                Ok((ip, profile)) => {
+                    // Use the player's real address forwarded by the proxy, not the proxy's
+                    // own socket address (IP bans, plugins and logs all read it).
+                    self.address = std::net::SocketAddr::new(ip, self.address.port());
                     self.gameprofile = Some(profile.clone());
                     self.finish_login(server, &profile).await
                 }

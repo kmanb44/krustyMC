@@ -468,6 +468,7 @@ impl World {
     }
 
     #[must_use]
+    #[allow(clippy::too_many_lines)]
     pub fn load(
         level: Arc<Level>,
         level_info: Arc<ArcSwap<LevelData>>,
@@ -524,10 +525,22 @@ impl World {
         chunk_loading.send_change();
         drop(chunk_loading);
 
+        // Stable across restarts (Bukkit worlds keep theirs in uid.dat): plugins store world UUIDs
+        // (EssentialsX homes, warps, spawn) and a fresh random one each start broke them all.
+        let uuid = {
+            let info = level_info.load();
+            Uuid::new_v3(
+                &Uuid::NAMESPACE_OID,
+                format!(
+                    "krustymc-world:{}:{}:{:?}",
+                    info.level_name, dimension.minecraft_name, info.world_gen_settings.seed
+                )
+                .as_bytes(),
+            )
+        };
+
         Self {
-            // Stable across restarts: Bukkit plugins save the world UUID (homes, warps) and a new
-            // random one each boot left their saved locations pointing at no world.
-            uuid: Uuid::new_v3(&Uuid::NAMESPACE_OID, dimension.minecraft_name.as_bytes()),
+            uuid,
             level,
             level_info,
             players: ArcSwap::new(Arc::new(Vec::new())),
@@ -4314,6 +4327,72 @@ impl World {
         server.notify_update_if_op(player);
     }
 
+    /// Queues the Java `CLogin` packet. Vanilla `PlayerList.placeNewPlayer` sends it before the
+    /// player joins any broadcast list, so this must run before [`Self::add_player`]: the client
+    /// has no level until `CLogin`, and a broadcast reaching it first fails with a protocol error.
+    pub fn send_java_login(&self, player: &Player, server: &Server) {
+        let Some(client) = player.client.java() else {
+            return;
+        };
+        let dimensions: Vec<ResourceLocation> = server
+            .dimensions
+            .iter()
+            .map(|d| ResourceLocation::from(d.minecraft_name))
+            .collect();
+        let last_death_location = player
+            .last_death_location
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        client.send_login_packet(&CLogin::new(
+            player.entity_id(),
+            server.basic_config.hardcore,
+            &dimensions,
+            server
+                .advanced_config
+                .networking
+                .java
+                .max_players
+                .try_into()
+                .unwrap_or(u16::MAX.into()),
+            server
+                .advanced_config
+                .networking
+                .java
+                .view_distance
+                .get()
+                .into(), //  TODO: view distance
+            server
+                .advanced_config
+                .networking
+                .java
+                .simulation_distance
+                .get()
+                .into(), // TODO: sim view dinstance
+            false,
+            true,
+            false,
+            PlayerSpawnData::new(
+                self.dimension.clone(),
+                biome::client_hashed_seed(self.level.seed.0), // seed (fake: stops seed cracking)
+                player.gamemode.load() as u8,
+                player
+                    .previous_gamemode
+                    .load()
+                    .map_or(-1, |gamemode| gamemode as i8),
+                false,
+                self.is_flat(),
+                last_death_location,
+                VarInt(player.get_entity().portal_cooldown.load(Ordering::Relaxed) as i32),
+                self.sea_level.into(),
+            ),
+            server.advanced_config.networking.java.online_mode,
+            // This should stay true even when reports are disabled.
+            // It prevents the annoying popup when joining the server.
+            true,
+        ));
+    }
+
     #[expect(clippy::too_many_lines)]
     pub async fn spawn_java_player(
         &self,
@@ -4321,13 +4400,8 @@ impl World {
         player: &Arc<Player>,
         server: &Arc<Server>,
     ) {
-        let dimensions: Vec<ResourceLocation> = server
-            .dimensions
-            .iter()
-            .map(|d| ResourceLocation::from(d.minecraft_name))
-            .collect();
-
-        // This code follows the vanilla packet order
+        // This code follows the vanilla packet order. `CLogin` was queued at admission,
+        // see `send_java_login`.
         let entity_id = player.entity_id();
         let gamemode = player.gamemode.load();
         debug!(
@@ -4338,61 +4412,6 @@ impl World {
         let Some(client) = player.client.java() else {
             return;
         };
-        let last_death_location = player
-            .last_death_location
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clone();
-        // Send the login packet for our new player
-        client
-            .send_packet(&CLogin::new(
-                entity_id,
-                base_config.hardcore,
-                &dimensions,
-                server
-                    .advanced_config
-                    .networking
-                    .java
-                    .max_players
-                    .try_into()
-                    .unwrap_or(u16::MAX.into()),
-                server
-                    .advanced_config
-                    .networking
-                    .java
-                    .view_distance
-                    .get()
-                    .into(), //  TODO: view distance
-                server
-                    .advanced_config
-                    .networking
-                    .java
-                    .simulation_distance
-                    .get()
-                    .into(), // TODO: sim view dinstance
-                false,
-                true,
-                false,
-                PlayerSpawnData::new(
-                    self.dimension.clone(),
-                    biome::client_hashed_seed(self.level.seed.0), // seed
-                    gamemode as u8,
-                    player
-                        .previous_gamemode
-                        .load()
-                        .map_or(-1, |gamemode| gamemode as i8),
-                    false,
-                    self.is_flat(),
-                    last_death_location,
-                    VarInt(player.get_entity().portal_cooldown.load(Ordering::Relaxed) as i32),
-                    self.sea_level.into(),
-                ),
-                server.advanced_config.networking.java.online_mode,
-                // This should stay true even when reports are disabled.
-                // It prevents the annoying popup when joining the server.
-                true,
-            ))
-            .await;
 
         // tab list before `level.addNewPlayer`.
         // Java drops a player spawn whose info entry is missing and never retries,

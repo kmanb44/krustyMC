@@ -12,9 +12,13 @@ impl JavaClient {
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .clone();
-            let handler = handler.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-            (!handler.as_any().is::<pumpkin_inventory::player::player_screen_handler::PlayerScreenHandler>())
-                .then(|| i32::from(handler.sync_id()))
+            let handler = handler
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            (!handler
+                .as_any()
+                .is::<pumpkin_inventory::player::player_screen_handler::PlayerScreenHandler>())
+            .then(|| i32::from(handler.sync_id()))
         };
         if open_id.is_some_and(|id| id != window_id) {
             return;

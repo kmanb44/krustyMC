@@ -233,19 +233,37 @@ mod tests {
 
     #[test]
     fn writable_book_writes_vanilla_string_pages() {
-        let content = WritableBookContentImpl { pages: vec!["to anyone\nreading".to_string()] };
-        let NbtTag::Compound(written) = content.write_data() else { panic!() };
-        let Some(NbtTag::List(pages)) = written.get("pages") else { panic!() };
-        let NbtTag::Compound(page) = &pages[0] else { panic!() };
-        assert!(matches!(page.get("raw"), Some(NbtTag::String(s)) if s.to_string() == "to anyone\nreading"));
-        assert_eq!(WritableBookContentImpl::read_data(&NbtTag::Compound(written)).unwrap().pages, content.pages);
+        let content = WritableBookContentImpl {
+            pages: vec!["to anyone\nreading".to_string()],
+        };
+        let NbtTag::Compound(written) = content.write_data() else {
+            panic!()
+        };
+        let Some(NbtTag::List(pages)) = written.get("pages") else {
+            panic!()
+        };
+        let NbtTag::Compound(page) = &pages[0] else {
+            panic!()
+        };
+        assert!(
+            matches!(page.get("raw"), Some(NbtTag::String(s)) if s.to_string() == "to anyone\nreading")
+        );
+        assert_eq!(
+            WritableBookContentImpl::read_data(&NbtTag::Compound(written))
+                .unwrap()
+                .pages,
+            content.pages
+        );
         // books saved before the fix ({raw: {text: ..}}) still load
         let mut old = NbtCompound::new();
         old.put_string("text", "old page".to_string());
         let mut wrapper = NbtCompound::new();
         wrapper.put("raw", NbtTag::Compound(old));
         let tag = compound(&[("pages", NbtTag::List(vec![NbtTag::Compound(wrapper)]))]);
-        assert_eq!(WritableBookContentImpl::read_data(&tag).unwrap().pages, ["old page"]);
+        assert_eq!(
+            WritableBookContentImpl::read_data(&tag).unwrap().pages,
+            ["old page"]
+        );
     }
 
     #[test]

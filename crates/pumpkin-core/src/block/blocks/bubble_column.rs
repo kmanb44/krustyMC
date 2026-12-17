@@ -255,10 +255,12 @@ impl BlockBehaviour for BubbleColumnBlock {
             // Thunder Aces: look at the block actually below; `source_block` is the old block there
             // (air/dirt when soul sand was just placed), so the old check never matched.
             let below = args.world.get_block(&args.position.down());
-            let below_supports = below == &Block::BUBBLE_COLUMN || kind_from_support(below).is_some();
+            let below_supports =
+                below == &Block::BUBBLE_COLUMN || kind_from_support(below).is_some();
             if args.block == &Block::BUBBLE_COLUMN {
                 schedule_reconcile(args.world, *args.position, REMOVE_DELAY_TICKS);
-            } else if args.block == &Block::WATER && is_source_water_state(state) && below_supports {
+            } else if args.block == &Block::WATER && is_source_water_state(state) && below_supports
+            {
                 schedule_reconcile(args.world, *args.position, CREATE_DELAY_TICKS);
             }
         }
