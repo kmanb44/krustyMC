@@ -5,6 +5,7 @@ use crate::ProtoChunk;
 use crate::chunk::format::LightContainer;
 use crate::chunk::io::LoadedData::Loaded;
 use crate::chunk::io::{Dirtiable, FileIO, LoadedData, run_cpu};
+use crate::chunk::{ChunkParsingError, ChunkReadingError};
 use crate::level::Level;
 use pumpkin_config::lighting::LightingEngineConfig;
 use pumpkin_data::chunk::ChunkStatus;
@@ -20,10 +21,19 @@ pub enum RecvChunk {
         /// The stored chunk failed to load, so this placeholder must not be saved.
         read_failed: bool,
     },
+    MissingCustomBiome(Box<str>),
     Generation(Cache),
+    NoiseFailed(
+        Cache,
+        std::sync::Weak<crate::generation::generator::WorldGenerator>,
+    ),
     GenerationFailure {
         pos: ChunkPos,
         stage: StagedChunkEnum,
+        error: String,
+    },
+    UnsupportedVersion {
+        pos: ChunkPos,
         error: String,
     },
 }
@@ -124,6 +134,7 @@ fn process_loaded_chunk(chunk: Arc<crate::chunk::ChunkData>, level: &Level) -> C
     }
 }
 
+#[expect(clippy::too_many_lines)]
 pub async fn io_read_work(
     recv: Arc<tokio::sync::Mutex<tokio::sync::mpsc::Receiver<Vec<ChunkPos>>>>,
     send: crossbeam::channel::Sender<(ChunkPos, RecvChunk)>,
@@ -194,6 +205,31 @@ pub async fn io_read_work(
                         break;
                     }
                 }
+                LoadedData::Error((
+                    pos,
+                    ChunkReadingError::ParsingError(ChunkParsingError::MissingCustomBiome(name)),
+                )) => {
+                    if send
+                        .send((pos, RecvChunk::MissingCustomBiome(name)))
+                        .is_err()
+                    {
+                        break;
+                    }
+                }
+                LoadedData::Error((pos, err)) if err.is_unsupported_data_version() => {
+                    if send
+                        .send((
+                            pos,
+                            RecvChunk::UnsupportedVersion {
+                                pos,
+                                error: err.to_string(),
+                            },
+                        ))
+                        .is_err()
+                    {
+                        break;
+                    }
+                }
                 LoadedData::Missing(pos) => {
                     if send
                         .send((
@@ -230,6 +266,34 @@ pub async fn io_read_work(
         let _ = fetch_task.await;
     }
     debug!("io read thread stop");
+}
+
+pub(super) fn release_chunk_writes(lock: &IOLock, positions: impl IntoIterator<Item = ChunkPos>) {
+    {
+        let mut data = lock
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        for i in positions {
+            match data.entry(i) {
+                Entry::Occupied(mut entry) => {
+                    let rc = entry.get_mut();
+                    if *rc <= 1 {
+                        entry.remove();
+                    } else {
+                        *rc -= 1;
+                    }
+                }
+                Entry::Vacant(_) => {
+                    warn!(
+                        "io_write: attempted to release missing lock entry for {:?}",
+                        i
+                    );
+                }
+            }
+        }
+    }
+    lock.1.notify_waiters();
 }
 
 /// How often the writer checks for region files with chunks waiting to be written.
@@ -289,31 +353,7 @@ pub async fn io_write_work(
             Err(_) => true,
         };
 
-        {
-            let mut data = lock
-                .0
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            for i in positions {
-                match data.entry(i) {
-                    Entry::Occupied(mut entry) => {
-                        let rc = entry.get_mut();
-                        if *rc <= 1 {
-                            entry.remove();
-                        } else {
-                            *rc -= 1;
-                        }
-                    }
-                    Entry::Vacant(_) => {
-                        warn!(
-                            "io_write: attempted to release missing lock entry for {:?}",
-                            i
-                        );
-                    }
-                }
-            }
-        }
-        lock.1.notify_waiters();
+        release_chunk_writes(&lock, positions);
 
         if upgrade_failed {
             error!("Failed to upgrade chunks for saving");
@@ -339,17 +379,16 @@ pub fn run_generation(
     };
     // Run generation with panic catching
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        cache.advance(
-            stage,
-            &level.world_gen.load(),
-            portal_ref,
-            &level.lighting_config,
-        );
-        cache // Return cache on success
+        let generator = level.world_gen.load();
+        if cache.advance(stage, &generator, portal_ref, &level.lighting_config) {
+            RecvChunk::Generation(cache)
+        } else {
+            RecvChunk::NoiseFailed(cache, Arc::downgrade(&generator))
+        }
     }));
 
     match result {
-        Ok(cache) => RecvChunk::Generation(cache),
+        Ok(result) => result,
         Err(payload) => {
             let msg = payload
                 .downcast_ref::<&str>()
@@ -416,7 +455,8 @@ mod tests {
             dir.path().to_path_buf(),
             42,
             pumpkin_data::dimension::Dimension::OVERWORLD,
-        );
+        )
+        .expect("open test level");
         (level, dir)
     }
 

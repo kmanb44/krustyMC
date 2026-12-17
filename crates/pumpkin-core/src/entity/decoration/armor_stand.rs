@@ -1,3 +1,4 @@
+use pumpkin_data::block_state::PistonBehavior;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicI64, AtomicU8, Ordering};
 
 use crate::entity::living::prevents_equipment_drop;
@@ -97,6 +98,7 @@ impl From<NbtTag> for PackedRotation {
 }
 
 pub struct ArmorStandEntity {
+    pub(crate) last_damage: std::sync::OnceLock<super::LastDamage>,
     living_entity: LivingEntity,
 
     armor_stand_flags: AtomicU8,
@@ -113,6 +115,7 @@ impl ArmorStandEntity {
         let packed_rotation = PackedRotation::default();
 
         Self {
+            last_damage: std::sync::OnceLock::new(),
             living_entity,
             armor_stand_flags: AtomicU8::new(0),
             breaking: AtomicBool::new(false),
@@ -300,9 +303,7 @@ impl ArmorStandEntity {
             entity.world.load().emit_game_event_with_context(
                 GameEvent::EntityDamage.name(),
                 entity.pos.load(),
-                &crate::world::game_event::GameEventContext {
-                    source_entity: source,
-                },
+                &crate::world::game_event::GameEventContext::new(source, None),
             );
         }
     }
@@ -447,6 +448,22 @@ fn exchange_equipment(
 }
 
 impl EntityBase for ArmorStandEntity {
+    fn ignore_explosion(
+        &self,
+        explosion: &crate::world::Explosion<'_>,
+        world: &crate::world::World,
+    ) -> bool {
+        self.is_invisible() || !explosion.should_affect_blocklike_entities(world)
+    }
+
+    fn piston_push_reaction(&self) -> PistonBehavior {
+        if self.is_marker() {
+            PistonBehavior::Ignore
+        } else {
+            PistonBehavior::Normal
+        }
+    }
+
     fn can_hit(&self) -> bool {
         !self.get_entity().is_removed() && !self.is_marker()
     }
@@ -561,26 +578,17 @@ impl EntityBase for ArmorStandEntity {
         Some(self.interact_with_equipment(player, item_stack, position))
     }
 
-    fn kill(&self, caller: &dyn EntityBase) {
-        self.breaking.store(true, Ordering::Release);
+    fn kill(&self, _caller: &dyn EntityBase) {
         let entity = self.get_entity();
-        let equipment = self
-            .living_entity
-            .entity_equipment
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if entity.is_removed() {
-            return;
+        let world = entity.world.load_full();
+        let context = crate::world::game_event::GameEventContext::new(Some(self), None);
+        if world.discard_entity(self) {
+            world.emit_game_event_with_context(
+                pumpkin_data::game_event::GameEvent::EntityDie.name(),
+                entity.pos.load(),
+                &context,
+            );
         }
-        entity.remove();
-        drop(equipment);
-        entity.world.load().emit_game_event_with_context(
-            GameEvent::EntityDie.name(),
-            entity.pos.load(),
-            &crate::world::game_event::GameEventContext {
-                source_entity: Some(caller),
-            },
-        );
     }
 
     fn damage_with_context(
@@ -610,7 +618,7 @@ impl EntityBase for ArmorStandEntity {
         }
 
         if damage_type.has_tag(&tag::DamageType::MINECRAFT_BYPASSES_INVULNERABILITY) {
-            self.kill(cause.or(source).unwrap_or(self));
+            super::kill_with_damage(self, &self.last_damage, cause);
             return false;
         }
 
@@ -621,7 +629,7 @@ impl EntityBase for ArmorStandEntity {
 
         if damage_type.has_tag(&tag::DamageType::MINECRAFT_IS_EXPLOSION) {
             self.on_break();
-            self.kill(cause.or(source).unwrap_or(self));
+            super::kill_with_damage(self, &self.last_damage, cause);
             return false;
         }
 
@@ -661,7 +669,7 @@ impl EntityBase for ArmorStandEntity {
                 return false;
             } else if player.is_creative() {
                 Self::spawn_break_particles(entity);
-                self.kill(attacker);
+                super::kill_with_damage(self, &self.last_damage, cause);
                 return true;
             }
         }
@@ -679,6 +687,11 @@ impl EntityBase for ArmorStandEntity {
                 SoundCategory::Neutral,
                 &entity.block_pos.load().to_f64(),
             );
+            world.emit_game_event_with_context(
+                pumpkin_data::game_event::GameEvent::EntityDamage.name(),
+                entity.pos.load(),
+                &crate::world::game_event::GameEventContext::new(cause, None),
+            );
             self.last_hit_time.store(time, Ordering::Relaxed);
         } else {
             Self::spawn_break_particles(entity);
@@ -688,7 +701,7 @@ impl EntityBase for ArmorStandEntity {
                 &entity.block_pos.load().to_f64(),
             );
             self.break_and_drop_items();
-            self.kill(attacker.unwrap_or(self));
+            super::kill_with_damage(self, &self.last_damage, cause);
         }
 
         true
