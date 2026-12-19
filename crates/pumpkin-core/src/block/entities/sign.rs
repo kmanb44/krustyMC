@@ -406,10 +406,6 @@ impl BlockEntity for SignBlockEntity {
         ))
     }
 
-    fn collect_item_components(&self, stack: &mut pumpkin_data::item_stack::ItemStack) {
-        collect_sign_item_components(&self.front_text, &self.back_text, &self.is_waxed, stack);
-    }
-
     fn apply_item_components(&self, stack: &pumpkin_data::item_stack::ItemStack) {
         apply_sign_item_components(&self.front_text, &self.back_text, &self.is_waxed, stack);
         // Item data must not be able to enable op-level click commands.
@@ -421,6 +417,7 @@ impl BlockEntity for SignBlockEntity {
     }
 }
 
+// No collect counterpart: vanilla sign drops are blank (their loot table copies nothing), so broken signs must not keep their text.
 pub(crate) fn apply_sign_item_components(
     front_text: &SignText,
     back_text: &SignText,
@@ -455,42 +452,6 @@ pub(crate) fn apply_sign_item_components(
         stack.get_data_component::<WaxedImpl>().is_some(),
         Ordering::Relaxed,
     );
-}
-
-pub(crate) fn collect_sign_item_components(
-    front_text: &SignText,
-    back_text: &SignText,
-    is_waxed: &AtomicBool,
-    stack: &mut pumpkin_data::item_stack::ItemStack,
-) {
-    use pumpkin_data::data_component_impl::{SignTextBackImpl, SignTextFrontImpl, WaxedImpl};
-    use std::borrow::Cow;
-
-    let to_cow_lines = |lines: [Box<str>; 4]| -> [Cow<'static, str>; 4] {
-        lines.map(|line| Cow::Owned(line.into_string()))
-    };
-
-    let front_msgs = front_text.get_messages(false);
-    let front_filtered = front_text.get_messages(true);
-    stack.set_data_component(SignTextFrontImpl {
-        filtered_messages: (front_filtered != front_msgs).then(|| to_cow_lines(front_filtered)),
-        messages: to_cow_lines(front_msgs),
-        color: front_text.get_color(),
-        has_glowing_text: front_text.has_glowing_text(),
-    });
-
-    let back_msgs = back_text.get_messages(false);
-    let back_filtered = back_text.get_messages(true);
-    stack.set_data_component(SignTextBackImpl {
-        filtered_messages: (back_filtered != back_msgs).then(|| to_cow_lines(back_filtered)),
-        messages: to_cow_lines(back_msgs),
-        color: back_text.get_color(),
-        has_glowing_text: back_text.has_glowing_text(),
-    });
-
-    if is_waxed.load(Ordering::Relaxed) {
-        stack.set_data_component(WaxedImpl);
-    }
 }
 
 impl SignBlockEntity {
