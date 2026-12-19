@@ -170,32 +170,46 @@ impl PendingConnection {
             return Some(PacketHandlerResult::Stop);
         };
 
-        if let Some(online_player) = &server.get_player_by_uuid(profile.id) {
+        // Vanilla kicks the old session and lets the new login in, so a player whose old
+        // connection hasn't timed out yet can reconnect instead of being refused.
+        let online = server
+            .get_player_by_uuid(profile.id)
+            .or_else(|| server.get_player_by_name(&profile.name));
+        if let Some(online_player) = online {
             debug!(
-                "Player (IP '{}', username '{}') tried to log in with the same UUID ('{}') as an online player (username '{}')",
-                &self.address, &profile.name, &profile.id, &online_player.gameprofile.name
+                "Player (IP '{}', username '{}', UUID '{}') logged in while '{}' ('{}') was online; kicking the old session",
+                &self.address,
+                &profile.name,
+                &profile.id,
+                &online_player.gameprofile.name,
+                &online_player.gameprofile.id
             );
-            self.kick(TextComponent::translate_cross(
-                translation::java::MULTIPLAYER_DISCONNECT_DUPLICATE_LOGIN,
-                translation::bedrock::DISCONNECTIONSCREEN_LOGGEDINOTHERLOCATION,
-                [],
-            ))
-            .await;
-            return Some(PacketHandlerResult::Stop);
-        }
-
-        if let Some(online_player) = &server.get_player_by_name(&profile.name) {
-            debug!(
-                "A player (IP '{}', attempted username '{}') tried to log in with the same username as an online player (UUID '{}', username '{}')",
-                &self.address, &profile.name, &profile.id, &online_player.gameprofile.name
+            online_player.kick(
+                crate::net::DisconnectReason::LoggedInOtherLocation,
+                &TextComponent::translate_cross(
+                    translation::java::MULTIPLAYER_DISCONNECT_DUPLICATE_LOGIN,
+                    translation::bedrock::DISCONNECTIONSCREEN_LOGGEDINOTHERLOCATION,
+                    [],
+                ),
             );
-            self.kick(TextComponent::translate_cross(
-                translation::java::MULTIPLAYER_DISCONNECT_DUPLICATE_LOGIN,
-                translation::bedrock::DISCONNECTIONSCREEN_LOGGEDINOTHERLOCATION,
-                [],
-            ))
-            .await;
-            return Some(PacketHandlerResult::Stop);
+            drop(online_player);
+            let mut waited = 0;
+            while (server.get_player_by_uuid(profile.id).is_some()
+                || server.get_player_by_name(&profile.name).is_some())
+                && waited < 100
+            {
+                tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+                waited += 1;
+            }
+            if waited == 100 {
+                self.kick(TextComponent::translate_cross(
+                    translation::java::MULTIPLAYER_DISCONNECT_DUPLICATE_LOGIN,
+                    translation::bedrock::DISCONNECTIONSCREEN_LOGGEDINOTHERLOCATION,
+                    [],
+                ))
+                .await;
+                return Some(PacketHandlerResult::Stop);
+            }
         }
 
         self.finish_login(server, &profile).await
