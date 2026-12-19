@@ -989,12 +989,36 @@ impl LivingEntity {
         if stack.is_empty() {
             return;
         }
-        let Some(modifiers) = stack.get_data_component::<AttributeModifiersImpl>() else {
-            return;
-        };
-
         let mut applied = Vec::new();
-        for item_mod in modifiers.attribute_modifiers.iter() {
+        // Vanilla `getEquipmentEffectModifiers` also applies each enchantment's attribute effect,
+        // with the id suffixed by the slot (`EnchantmentAttributeEffect#idForSlot`).
+        crate::enchantment::EnchantmentHelper::run_iteration_on_item(stack, |enchantment, level| {
+            if !enchantment
+                .slots
+                .iter()
+                .any(|modifier_slot| attribute_modifier_slot_matches(modifier_slot, slot))
+            {
+                return;
+            }
+            let Some((attribute, id, amount, operation)) =
+                enchantment_attribute_effect(enchantment, level)
+            else {
+                return;
+            };
+            let modifier_id = format!("{id}/{}", equipment_slot_serialized_name(slot));
+            self.update_attribute(attribute, |inst| {
+                inst.add_or_replace_modifier(Modifier {
+                    id: modifier_id.clone(),
+                    amount,
+                    operation,
+                });
+            });
+            applied.push((attribute.id, modifier_id));
+            push_unique_attribute(touched, attribute);
+        });
+
+        let modifiers = stack.get_data_component::<AttributeModifiersImpl>();
+        for item_mod in modifiers.iter().flat_map(|m| m.attribute_modifiers.iter()) {
             if !attribute_modifier_slot_matches(&item_mod.slot, slot) {
                 continue;
             }
@@ -5915,6 +5939,95 @@ pub(crate) fn attributes_by_id(id: u8) -> Option<&'static Attributes> {
 fn push_unique_attribute(touched: &mut Vec<Attributes>, attr: &Attributes) {
     if !touched.iter().any(|existing| existing.id == attr.id) {
         touched.push(attr.clone());
+    }
+}
+
+/// The `minecraft:attributes` effect of a vanilla enchantment at `level`.
+/// shortcut: hand-copied from data/minecraft/enchantment (our generated data has no attribute
+/// effects); drop it for `enchantment.effects.attributes` once codegen emits them. Efficiency is
+/// left out on purpose: `Player::sync_mining_efficiency` already applies it.
+fn enchantment_attribute_effect(
+    enchantment: &Enchantment,
+    level: i32,
+) -> Option<(&'static Attributes, &'static str, f64, ModifierOperation)> {
+    let l = f64::from(level);
+    let e = enchantment;
+    Some(if *e == Enchantment::RESPIRATION {
+        (&Attributes::OXYGEN_BONUS, "minecraft:enchantment.respiration", l, ModifierOperation::Add)
+    } else if *e == Enchantment::DEPTH_STRIDER {
+        (
+            &Attributes::WATER_MOVEMENT_EFFICIENCY,
+            "minecraft:enchantment.depth_strider",
+            f64::from(0.333_333_34_f32 * level as f32),
+            ModifierOperation::Add,
+        )
+    } else if *e == Enchantment::AQUA_AFFINITY {
+        (
+            &Attributes::SUBMERGED_MINING_SPEED,
+            "minecraft:enchantment.aqua_affinity",
+            4.0 * l,
+            ModifierOperation::MultiplyTotal,
+        )
+    } else if *e == Enchantment::SWIFT_SNEAK {
+        (
+            &Attributes::SNEAKING_SPEED,
+            "minecraft:enchantment.swift_sneak",
+            f64::from(0.15_f32 * level as f32),
+            ModifierOperation::Add,
+        )
+    } else if *e == Enchantment::BLAST_PROTECTION {
+        (
+            &Attributes::EXPLOSION_KNOCKBACK_RESISTANCE,
+            "minecraft:enchantment.blast_protection",
+            f64::from(0.15_f32 * level as f32),
+            ModifierOperation::Add,
+        )
+    } else if *e == Enchantment::FIRE_PROTECTION {
+        (
+            &Attributes::BURNING_TIME,
+            "minecraft:enchantment.fire_protection",
+            f64::from(-0.15_f32 * level as f32),
+            ModifierOperation::MultiplyBase,
+        )
+    } else if *e == Enchantment::SWEEPING_EDGE {
+        (
+            &Attributes::SWEEPING_DAMAGE_RATIO,
+            "minecraft:enchantment.sweeping_edge",
+            l / (l + 1.0),
+            ModifierOperation::Add,
+        )
+    } else {
+        return None;
+    })
+}
+
+/// Vanilla `EquipmentSlot#getSerializedName`, the suffix of enchantment modifier ids.
+fn equipment_slot_serialized_name(slot: &EquipmentSlot) -> &str {
+    match slot {
+        EquipmentSlot::MainHand(data)
+        | EquipmentSlot::OffHand(data)
+        | EquipmentSlot::Feet(data)
+        | EquipmentSlot::Legs(data)
+        | EquipmentSlot::Chest(data)
+        | EquipmentSlot::Head(data)
+        | EquipmentSlot::Body(data)
+        | EquipmentSlot::Saddle(data) => data.name.as_ref(),
+    }
+}
+
+#[cfg(test)]
+mod enchantment_attribute_tests {
+    use super::*;
+
+    #[test]
+    fn vanilla_amounts() {
+        let (a, _, v, _) = enchantment_attribute_effect(&Enchantment::RESPIRATION, 3).unwrap();
+        assert_eq!((a.id, v), (Attributes::OXYGEN_BONUS.id, 3.0));
+        let (_, _, v, _) = enchantment_attribute_effect(&Enchantment::DEPTH_STRIDER, 3).unwrap();
+        assert!((v - 1.0).abs() < 1e-6);
+        let (_, _, v, _) = enchantment_attribute_effect(&Enchantment::SWEEPING_EDGE, 1).unwrap();
+        assert!((v - 0.5).abs() < 1e-9);
+        assert!(enchantment_attribute_effect(&Enchantment::EFFICIENCY, 5).is_none());
     }
 }
 
