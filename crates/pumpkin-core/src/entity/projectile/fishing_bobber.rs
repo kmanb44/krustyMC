@@ -47,6 +47,11 @@ impl FishingBobberEntity {
         entity.set_pos(owner_pos);
 
         let wait_ticks = (rand::rng().random_range(100..=600) - time_reduction).max(0);
+        // Vanilla `FishingHook.getAddEntityPacket` sends the owner's id; the client discards a hook
+        // whose owner it can't find, which made the bobber and line invisible.
+        entity
+            .data
+            .store(owner.living_entity.entity.entity_id, Ordering::Relaxed);
 
         Self {
             entity,
