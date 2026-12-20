@@ -4939,6 +4939,48 @@ impl LivingEntity {
             );
         }
 
+        // Vanilla `EnchantmentHelper.doPostAttackEffects`, victim side: thorns is the only vanilla
+        // enchantment with a victim post_attack effect. Vanilla runs it after melee and arrow/trident hits.
+        // shortcut: hand-copied from thorns.json (15% per level, 1..5 thorns damage, 2 durability), swap for
+        // the generated post_attack effects if a datapack ever changes thorns.
+        if [
+            DamageType::PLAYER_ATTACK,
+            DamageType::MOB_ATTACK,
+            DamageType::MOB_ATTACK_NO_AGGRO,
+            DamageType::ARROW,
+            DamageType::TRIDENT,
+        ]
+        .contains(&damage_type)
+            && let Some(attacker) = cause.or(source)
+            && let Some(attacker_living) = attacker.get_living_entity()
+            && attacker.get_entity().entity_id != self.entity.entity_id
+        {
+            for (slot, stack) in self.snapshot_equipped_stacks() {
+                let mut level = 0;
+                crate::enchantment::EnchantmentHelper::run_iteration_on_item(&stack, |e, l| {
+                    if *e == Enchantment::THORNS {
+                        level = l;
+                    }
+                });
+                if level <= 0 || rand::random::<f32>() >= 0.15 * level as f32 {
+                    continue;
+                }
+                let thorns_damage = 1.0 + rand::random::<f32>() * 4.0;
+                attacker_living.damage_with_context(
+                    attacker,
+                    thorns_damage,
+                    DamageType::THORNS,
+                    None,
+                    Some(caller),
+                    Some(caller),
+                );
+                // shortcut: only players' armor loses the 2 durability; mob armor keeps it.
+                if let Some(player) = caller.get_player() {
+                    player.damage_item_in_slot(&slot, 2);
+                }
+            }
+        }
+
         true
     }
 
