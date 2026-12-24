@@ -214,6 +214,14 @@ pub(crate) fn extinguish_fire_if_water_potion(
 }
 
 impl EntityBase for SplashPotionEntity {
+    fn write_custom_nbt(&self, nbt: &mut pumpkin_nbt::compound::NbtCompound) {
+        super::write_projectile_item(nbt, "Item", &self.item_stack);
+    }
+
+    fn read_custom_nbt(&self, nbt: &pumpkin_nbt::compound::NbtCompound) {
+        super::read_projectile_item(nbt, "Item", &self.item_stack);
+    }
+
     fn hurt_knockback_direction(&self, hurt: &Entity) -> Option<(f64, f64)> {
         super::knockback_away_from(self.get_entity(), hurt)
     }

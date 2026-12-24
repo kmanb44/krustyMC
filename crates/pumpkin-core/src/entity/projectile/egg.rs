@@ -61,6 +61,14 @@ impl EggEntity {
 }
 
 impl EntityBase for EggEntity {
+    fn write_custom_nbt(&self, nbt: &mut pumpkin_nbt::compound::NbtCompound) {
+        super::write_projectile_item(nbt, "Item", &self.item_stack);
+    }
+
+    fn read_custom_nbt(&self, nbt: &pumpkin_nbt::compound::NbtCompound) {
+        super::read_projectile_item(nbt, "Item", &self.item_stack);
+    }
+
     fn get_projectile_owner(&self) -> Option<&ProjectileOwner> {
         Some(&self.thrown.owner)
     }

@@ -750,7 +750,10 @@ impl TrackedEntity {
         let visible_range_blocks = f64::from((effective_range as i32).min(player_vd) * 16);
         let range_sq = visible_range_blocks * visible_range_blocks;
 
-        if dist_sq <= range_sq && self.broadcast_to_player(player) {
+        if dist_sq <= range_sq
+            && self.broadcast_to_player(player)
+            && player.can_see(&self.entity.get_entity().entity_uuid)
+        {
             if !chunk_changed
                 && self
                     .seen_by

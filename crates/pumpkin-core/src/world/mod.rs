@@ -1287,6 +1287,13 @@ impl World {
             }
             let mut nbt = NbtCompound::new();
             entity.write_nbt(&mut nbt);
+            // A plugin called setPersistent(false): it spawns the entity again itself.
+            if nbt
+                .get_compound("data")
+                .is_some_and(|data| data.has("Bukkit.persist"))
+            {
+                continue;
+            }
             groups
                 .entry(base_entity.chunk_pos.load())
                 .or_default()

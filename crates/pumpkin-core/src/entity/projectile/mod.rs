@@ -38,6 +38,34 @@ pub mod trident;
 pub mod wind_charge;
 pub mod wither_skull;
 
+pub(crate) fn write_projectile_item(
+    nbt: &mut pumpkin_nbt::compound::NbtCompound,
+    key: &str,
+    item: &std::sync::RwLock<pumpkin_data::item_stack::ItemStack>,
+) {
+    let item = item
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some(compound) = item.to_nbt() {
+        nbt.put_compound(key, compound);
+    }
+}
+
+pub(crate) fn read_projectile_item(
+    nbt: &pumpkin_nbt::compound::NbtCompound,
+    key: &str,
+    item: &std::sync::RwLock<pumpkin_data::item_stack::ItemStack>,
+) {
+    if let Some(read) = nbt
+        .get_compound(key)
+        .and_then(pumpkin_data::item_stack::ItemStack::read_item_stack)
+    {
+        *item
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = read;
+    }
+}
+
 use pumpkin_data::item_stack::ItemStack;
 
 /// Helper to apply projectile spawned enchantment effects matching vanilla `Projectile::applyOnProjectileSpawned`.
@@ -707,5 +735,28 @@ impl ProjectileHit {
             Self::Block { face, .. } => Some(*face),
             Self::Entity { .. } => None,
         }
+    }
+}
+
+#[cfg(test)]
+mod projectile_item_tests {
+    use super::{read_projectile_item, write_projectile_item};
+    use pumpkin_data::{item::Item, item_stack::ItemStack};
+    use std::sync::RwLock;
+
+    #[test]
+    fn projectile_items_survive_a_save() {
+        let mut nbt = pumpkin_nbt::compound::NbtCompound::new();
+        write_projectile_item(&mut nbt, "Item", &RwLock::new(ItemStack::EMPTY.clone()));
+        assert!(nbt.get_compound("Item").is_none());
+
+        write_projectile_item(
+            &mut nbt,
+            "Item",
+            &RwLock::new(ItemStack::new(1, &Item::EGG)),
+        );
+        let read = RwLock::new(ItemStack::EMPTY.clone());
+        read_projectile_item(&nbt, "Item", &read);
+        assert_eq!(read.read().unwrap().item.id, Item::EGG.id);
     }
 }

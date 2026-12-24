@@ -209,6 +209,27 @@ impl FireworkRocketEntity {
 }
 
 impl EntityBase for FireworkRocketEntity {
+    fn write_custom_nbt(&self, nbt: &mut pumpkin_nbt::compound::NbtCompound) {
+        super::write_projectile_item(nbt, "FireworksItem", &self.item_stack);
+        nbt.put_int("Life", self.life.load(Ordering::Relaxed) as i32);
+        nbt.put_int("LifeTime", self.life_time.load(Ordering::Relaxed) as i32);
+        nbt.put_bool("ShotAtAngle", self.shot_at_angle.load(Ordering::Relaxed));
+    }
+
+    fn read_custom_nbt(&self, nbt: &pumpkin_nbt::compound::NbtCompound) {
+        super::read_projectile_item(nbt, "FireworksItem", &self.item_stack);
+        if let Some(life) = nbt.get_int("Life") {
+            self.life.store(life.max(0) as u32, Ordering::Relaxed);
+        }
+        if let Some(life_time) = nbt.get_int("LifeTime") {
+            self.life_time
+                .store(life_time.max(0) as u32, Ordering::Relaxed);
+        }
+        if let Some(at_angle) = nbt.get_bool("ShotAtAngle") {
+            self.shot_at_angle.store(at_angle, Ordering::Relaxed);
+        }
+    }
+
     fn hurt_knockback_direction(&self, hurt: &Entity) -> Option<(f64, f64)> {
         super::knockback_away_from(self.get_entity(), hurt)
     }
