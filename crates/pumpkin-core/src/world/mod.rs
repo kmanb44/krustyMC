@@ -114,8 +114,7 @@ use pumpkin_protocol::bedrock::client::start_game::{
     BlockProperty, CStartGame, ServerTelemetryData,
 };
 use pumpkin_protocol::java::client::play::{
-    CBlockUpdate, CDisguisedChatMessage, CExplosion, CRespawn, CSetBlockDestroyStage, CWorldEvent,
-    PlayerSpawnData,
+    CBlockUpdate, CExplosion, CRespawn, CSetBlockDestroyStage, CWorldEvent, PlayerSpawnData,
 };
 use pumpkin_protocol::java::client::play::{
     CPlayerSpawnPosition, CRecipeBookAdd, CRecipeBookSettings, CSystemChatMessage,
@@ -297,7 +296,7 @@ impl PumpkinError for GetBlockError {
         tracing::Level::WARN
     }
 
-    fn client_kick_reason(&self) -> Option<String> {
+    fn client_kick_reason(&self) -> Option<TextComponent> {
         None
     }
 }
@@ -1873,13 +1872,14 @@ impl World {
         chat_type: u8,
         target_name: Option<&TextComponent>,
     ) {
-        let be_packet = SText::new(message.clone().get_text(), sender_name.clone().get_text());
-        let je_packet =
-            CDisguisedChatMessage::new(message, (chat_type + 1).into(), sender_name, target_name);
-
-        let players = self.players.load();
-        let credits = self.players_in_credits.load();
-        Self::broadcast_editioned_to(&je_packet, &be_packet, players.iter().chain(credits.iter()));
+        for player in self
+            .players
+            .load()
+            .iter()
+            .chain(self.players_in_credits.load().iter())
+        {
+            player.send_broadcast(message, chat_type, sender_name, target_name);
+        }
     }
 
     // This should replace broadcast_packet_all at some point
@@ -6623,7 +6623,7 @@ impl World {
         else {
             player.kick(
                 crate::net::DisconnectReason::Kicked,
-                &TextComponent::text("Could not load the destination chunk."),
+                &TextComponent::pumpkin("disconnect.chunk_load_failed", []),
             );
             return false;
         };

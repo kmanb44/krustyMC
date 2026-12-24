@@ -59,9 +59,8 @@ static STRUCTURE_NOT_FOUND_ERROR_TYPE: CommandErrorType<1> = CommandErrorType::n
 );
 
 // The stronghold rings are computed in the background and a command can't wait for them.
-static STRUCTURE_PENDING_ERROR_TYPE: LiteralCommandErrorType = LiteralCommandErrorType::new(
-    "Stronghold positions are still being calculated, try again shortly",
-);
+static STRUCTURE_PENDING_ERROR_TYPE: LiteralCommandErrorType =
+    LiteralCommandErrorType::new("pumpkin:commands.locate.stronghold_pending");
 
 static BIOME_NOT_FOUND_ERROR_TYPE: CommandErrorType<1> = CommandErrorType::new(
     translation::java::COMMANDS_LOCATE_BIOME_NOT_FOUND,

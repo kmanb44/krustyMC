@@ -47,7 +47,8 @@ use crate::{
     },
 };
 
-use super::{JavaClient, JavaReadHalf, JavaWriteHalf};
+use super::{JavaClient, JavaReadHalf, JavaWriteHalf, packet_error};
+use pumpkin_data::translation;
 
 const BRAND_CHANNEL_PREFIX: &str = "minecraft:brand";
 
@@ -210,8 +211,7 @@ impl PendingConnection {
             Err(err) => {
                 if !matches!(err, PacketDecodeError::ConnectionClosed) {
                     debug!("Failed to decode packet from client {}: {}", self.id, err);
-                    let text = format!("Error while reading incoming packet {err}");
-                    self.kick(TextComponent::text(text)).await;
+                    self.kick(packet_error()).await;
                 }
                 None
             }
@@ -345,8 +345,8 @@ impl PendingConnection {
                 .await;
             }
             ConnectionState::Config => {
-                self.send_packet_now(&CConfigDisconnect::new(&reason.get_text()))
-                    .await;
+                let reason = serde_json::to_string(&reason.0).unwrap_or_default();
+                self.send_packet_now(&CConfigDisconnect::new(&reason)).await;
             }
             ConnectionState::Play => {
                 self.send_packet_now(&CPlayDisconnect::new(&reason)).await;
@@ -410,14 +410,13 @@ impl PendingConnection {
                     self.id,
                     self.packet_limiter.max_rate()
                 );
-                self.kick(TextComponent::text(
-                    server
+                self.kick(crate::net::packet_spam_reason(
+                    &server
                         .advanced_config
                         .networking
                         .java
                         .packet_limiter
-                        .kick_message
-                        .clone(),
+                        .kick_message,
                 ))
                 .await;
                 return PacketHandlerResult::Stop;
@@ -430,12 +429,11 @@ impl PendingConnection {
                     }
                 }
                 Err(error) => {
-                    let text = format!("Error while reading incoming packet {error}");
                     debug!(
                         "Failed to read incoming packet with id {}: {}",
                         packet.id, error
                     );
-                    self.kick(TextComponent::text(text)).await;
+                    self.kick(packet_error()).await;
                 }
             }
         }
@@ -689,8 +687,8 @@ impl PendingConnection {
                 server_listing: client_information.server_listing,
             });
         } else {
-            self.kick(TextComponent::text("Invalid hand or chat type"))
-                .await;
+            debug!("Invalid hand or chat type");
+            self.kick(packet_error()).await;
         }
     }
 
@@ -701,7 +699,10 @@ impl PendingConnection {
             let mut brand_slice = plugin_message.data;
             match brand_slice.get_str_bounded_borrowed(256) {
                 Ok(brand) => self.brand = Some(brand.to_string()),
-                Err(e) => self.kick(TextComponent::text(e.to_string())).await,
+                Err(e) => {
+                    debug!("Invalid client brand: {e}");
+                    self.kick(packet_error()).await;
+                }
             }
         }
     }
@@ -724,27 +725,43 @@ impl PendingConnection {
                 ResourcePackResponseResult::Accepted => {}
                 ResourcePackResponseResult::Declined => {
                     if resource_config.force {
-                        self.kick(TextComponent::text("Required resource pack was declined"))
-                            .await;
+                        self.kick(TextComponent::translate_cross(
+                            translation::java::MULTIPLAYER_REQUIREDTEXTUREPROMPT_DISCONNECT,
+                            translation::java::MULTIPLAYER_REQUIREDTEXTUREPROMPT_DISCONNECT,
+                            [],
+                        ))
+                        .await;
                     } else {
                         self.start_known_packs(server).await;
                     }
                 }
                 ResourcePackResponseResult::DownloadFail => {
                     if resource_config.force {
-                        self.kick(TextComponent::text("Failed to download resource pack"))
-                            .await;
+                        self.kick(TextComponent::translate_cross(
+                            translation::java::MULTIPLAYER_TEXTUREPROMPT_FAILURE_LINE1,
+                            translation::java::MULTIPLAYER_TEXTUREPROMPT_FAILURE_LINE1,
+                            [],
+                        ))
+                        .await;
                     } else {
                         self.start_known_packs(server).await;
                     }
                 }
                 ResourcePackResponseResult::InvalidUrl => {
-                    self.kick(TextComponent::text("Invalid resource pack URL"))
-                        .await;
+                    self.kick(TextComponent::translate_cross(
+                        translation::java::MULTIPLAYER_TEXTUREPROMPT_FAILURE_LINE1,
+                        translation::java::MULTIPLAYER_TEXTUREPROMPT_FAILURE_LINE1,
+                        [],
+                    ))
+                    .await;
                 }
                 ResourcePackResponseResult::ReloadFailed => {
-                    self.kick(TextComponent::text("Failed to reload resource pack"))
-                        .await;
+                    self.kick(TextComponent::translate_cross(
+                        translation::java::MULTIPLAYER_TEXTUREPROMPT_FAILURE_LINE1,
+                        translation::java::MULTIPLAYER_TEXTUREPROMPT_FAILURE_LINE1,
+                        [],
+                    ))
+                    .await;
                 }
             }
         }

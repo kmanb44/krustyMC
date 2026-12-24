@@ -14,7 +14,7 @@ impl JavaClient {
                         player.gameprofile.name,
                         packet.pages.len()
                     );
-                    self.try_kick(&TextComponent::text("Book too large!"));
+                    self.try_kick(&super::super::packet_error());
                     return;
                 }
             }

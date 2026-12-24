@@ -1363,13 +1363,15 @@ impl BedrockClient {
                 );
                 self.kick(
                     DisconnectReason::Kicked,
-                    server
-                        .advanced_config
-                        .networking
-                        .bedrock
-                        .packet_limiter
-                        .kick_message
-                        .clone(),
+                    crate::net::bedrock_packet_spam_reason(
+                        &server
+                            .advanced_config
+                            .networking
+                            .bedrock
+                            .packet_limiter
+                            .kick_message,
+                        self.player.load().as_deref(),
+                    ),
                 )
                 .await;
                 return Err(Error::other("Packet rate limit exceeded"));
@@ -1428,13 +1430,15 @@ impl BedrockClient {
             sub_client
                 .kick(
                     DisconnectReason::Kicked,
-                    server
-                        .advanced_config
-                        .networking
-                        .bedrock
-                        .packet_limiter
-                        .kick_message
-                        .clone(),
+                    crate::net::bedrock_packet_spam_reason(
+                        &server
+                            .advanced_config
+                            .networking
+                            .bedrock
+                            .packet_limiter
+                            .kick_message,
+                        sub_client.player.load().as_deref(),
+                    ),
                 )
                 .await;
             return;

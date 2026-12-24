@@ -1341,6 +1341,31 @@ impl TextComponentBase {
     }
 }
 
+impl TextComponentBase {
+    fn set_pumpkin_locale(&mut self, new: Locale) {
+        if let TextContent::Custom { key, locale, .. } = &mut *self.content
+            && key.starts_with("pumpkin:")
+        {
+            *locale = new;
+        }
+        if let TextContent::Custom { with, .. } | TextContent::Translate { with, .. } =
+            &mut *self.content
+        {
+            for argument in with {
+                argument.set_pumpkin_locale(new);
+            }
+        }
+        for child in &mut self.extra {
+            child.set_pumpkin_locale(new);
+        }
+        if let Some(HoverEvent::ShowText { value }) = &mut self.style.hover_event {
+            for line in value {
+                line.set_pumpkin_locale(new);
+            }
+        }
+    }
+}
+
 impl TextComponent {
     /// Creates a new text component without any text content.
     ///
@@ -1466,7 +1491,24 @@ impl TextComponent {
         })
     }
 
+    /// Creates a text component from Pumpkin's own translations (`assets/translations`).
+    ///
+    /// It reads in English until [`Self::localized`] picks the receiver's language.
+    #[must_use]
+    pub fn pumpkin<W: Into<Vec<Self>>>(key: impl Into<Cow<'static, str>>, with: W) -> Self {
+        Self::custom(Cow::Borrowed("pumpkin"), key.into(), Locale::EnUs, with)
+    }
+
+    /// Resolves Pumpkin's own translations in the receiver's `locale`.
+    /// Custom translations of plugins keep the locale they were created with.
+    #[must_use]
+    pub fn localized(mut self, locale: Locale) -> Self {
+        self.0.set_pumpkin_locale(locale);
+        Self(self.0.to_translated())
+    }
+
     /// Creates a new text component displaying the name of one or more entities found by a selector.
+
     ///
     /// # Arguments
     /// - `selector` – The entity selector string (e.g. `@e[type=pig]`).
@@ -2525,7 +2567,8 @@ mod test {
 
 #[cfg(test)]
 mod custom_name_nbt_tests {
-    use super::TextComponent;
+    use super::{TextComponent, TextContent, hover::HoverEvent};
+    use crate::translation::Locale;
     use pumpkin_nbt::tag::NbtTag;
 
     #[test]
@@ -2753,5 +2796,46 @@ mod custom_name_nbt_tests {
             .0
             .to_nbt_tag_for_version(&crate::version::JavaMinecraftVersion::V_26_4);
         assert!(matches!(tag, NbtTag::String(ref s) if &**s == "Bob"));
+    }
+
+    #[test]
+    fn pumpkin_texts_follow_the_receiver() {
+        let hover = TextComponent::pumpkin("commands.raid.none", []);
+        let nested = TextComponent::translate_cross(
+            "chat.type.admin",
+            "chat.type.admin",
+            [
+                TextComponent::text("Server"),
+                TextComponent::pumpkin(
+                    "commands.plugin.loaded",
+                    [TextComponent::text("Essentials")],
+                )
+                .hover_event(HoverEvent::show_text(hover)),
+            ],
+        );
+        let french = serde_json::to_string(&nested.clone().localized(Locale::FrFr).0).unwrap();
+        assert!(french.contains("Le plugin "), "{french}");
+        assert!(french.contains("Essentials"), "{french}");
+        assert!(french.contains("Aucun raid ici"), "{french}");
+        assert!(!french.contains("pumpkin:"), "{french}");
+        assert!(
+            nested
+                .get_text()
+                .contains("Plugin Essentials loaded successfully")
+        );
+    }
+
+    #[test]
+    fn a_plugins_own_translation_keeps_its_locale() {
+        let text = TextComponent::custom("someplugin", "a.key", Locale::DeDe, []);
+        let mut resolved = text.0;
+        resolved.set_pumpkin_locale(Locale::FrFr);
+        assert!(matches!(
+            &*resolved.content,
+            TextContent::Custom {
+                locale: Locale::DeDe,
+                ..
+            }
+        ));
     }
 }

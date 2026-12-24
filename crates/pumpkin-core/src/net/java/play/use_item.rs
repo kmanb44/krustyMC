@@ -11,13 +11,13 @@ impl JavaClient {
 
         let inventory = player.inventory();
         let Ok(hand) = Hand::from_packet_id(use_item.hand.0) else {
-            self.try_kick(&TextComponent::text("InvalidHand"));
+            self.kick_invalid_packet("InvalidHand");
             return;
         };
         if self.version.load() >= JavaMinecraftVersion::V_1_21
             && (!use_item.yaw.is_finite() || !use_item.pitch.is_finite())
         {
-            self.try_kick(&TextComponent::text("Invalid item use rotation"));
+            self.kick_invalid_packet("Invalid item use rotation");
             return;
         }
         self.update_sequence(use_item.sequence.0);

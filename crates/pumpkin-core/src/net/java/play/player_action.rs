@@ -279,7 +279,7 @@ impl JavaClient {
                         .store(player_action.face, Ordering::Relaxed);
                 }
             },
-            Err(_) => self.try_kick(&TextComponent::text("Invalid status")),
+            Err(_) => self.kick_invalid_packet("Invalid status"),
         }
     }
 

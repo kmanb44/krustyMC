@@ -257,7 +257,11 @@ impl BedrockClient {
                 player_name: profile.name.clone(),
                 player_uuid: profile.id,
                 ip_address: self.address,
-                kick_message: TextComponent::text("Disconnected"),
+                kick_message: TextComponent::translate_cross(
+                    translation::java::MULTIPLAYER_DISCONNECT_GENERIC,
+                    translation::java::MULTIPLAYER_DISCONNECT_GENERIC,
+                    [],
+                ),
                 cancelled: false,
             };
         pre_login_event = server.plugin_manager.fire(server, pre_login_event).await;

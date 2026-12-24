@@ -315,7 +315,7 @@ impl JavaClient {
                             send_save_error(&player, position);
                         } else if export {
                             player.send_system_message(
-                                &TextComponent::text("Test structure exporting is disabled")
+                                &TextComponent::pumpkin("commands.test.export_disabled", [])
                                     .color_named(NamedColor::Red),
                             );
                         }

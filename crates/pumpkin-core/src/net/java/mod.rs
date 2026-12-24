@@ -241,6 +241,15 @@ pub struct JavaClient {
     writer_in_transform: Arc<AtomicBool>,
 }
 
+/// The vanilla reason for a packet that could not be read or makes no sense.
+pub(crate) fn packet_error() -> TextComponent {
+    TextComponent::translate_cross(
+        pumpkin_data::translation::java::DISCONNECT_PACKETERROR,
+        pumpkin_data::translation::java::DISCONNECT_PACKETERROR,
+        [],
+    )
+}
+
 impl JavaClient {
     #[must_use]
     pub fn from_pending(
@@ -414,15 +423,7 @@ impl JavaClient {
                             self.gameprofile.name,
                             self.packet_limiter.max_rate()
                         );
-                        self.kick(TextComponent::text(
-                            server
-                                .advanced_config
-                                .networking
-                                .java
-                                .packet_limiter
-                                .kick_message
-                                .clone(),
-                        ))
+                        self.kick(crate::net::packet_spam_reason(&server.advanced_config.networking.java.packet_limiter.kick_message))
                         .await;
                         break;
                     }
@@ -990,14 +991,19 @@ impl JavaClient {
                     Err(err) => {
                         if !matches!(err, PacketDecodeError::ConnectionClosed) {
                             debug!("Failed to decode packet from client {}: {}", self.id, err);
-                            let text = format!("Error while reading incoming packet {err}");
-                            self.kick(TextComponent::text(text)).await;
+                            self.kick(packet_error()).await;
                         }
                         None
                     }
                 }
             }
         }
+    }
+
+    /// Kicks a client whose packet makes no sense; `detail` only goes to the log.
+    pub fn kick_invalid_packet(&self, detail: &str) {
+        warn!("Client {} sent an invalid packet: {detail}", self.id);
+        self.try_kick(&packet_error());
     }
 
     /// Disconnect packet for the current state. `None` in handshake/status.
@@ -1011,8 +1017,8 @@ impl JavaClient {
                 self.serialize_packet(&packet).ok()
             }
             ConnectionState::Config => {
-                let reason_text = reason.clone().get_text();
-                let packet = CConfigDisconnect::new(&reason_text);
+                let reason = serde_json::to_string(&reason.0).unwrap_or_default();
+                let packet = CConfigDisconnect::new(&reason);
                 self.serialize_packet(&packet).ok()
             }
             ConnectionState::Play => {

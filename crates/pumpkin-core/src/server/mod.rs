@@ -1184,11 +1184,11 @@ impl Server {
         world.send_java_login(&player, self);
         send_cancellable_blocking! {{
             self;
-            &mut PlayerLoginEvent::new(player.clone(), TextComponent::text("You have been kicked from the server"));
+            &mut PlayerLoginEvent::new(player.clone(), TextComponent::translate_cross(pumpkin_data::translation::java::MULTIPLAYER_DISCONNECT_GENERIC, pumpkin_data::translation::java::MULTIPLAYER_DISCONNECT_GENERIC, []));
             'after: {
                 player.screen_handler_sync_handler.store_player(player.clone());
                 if !self.admit_player(&world, &player) {
-                    player.kick(DisconnectReason::Shutdown, &TextComponent::text("Server stopped"));
+                    player.kick(DisconnectReason::Shutdown, &TextComponent::translate_cross(pumpkin_data::translation::java::MULTIPLAYER_DISCONNECT_SERVER_SHUTDOWN, pumpkin_data::translation::java::MULTIPLAYER_DISCONNECT_SERVER_SHUTDOWN, []));
                     player.client.clear_player();
                     return None;
                 }

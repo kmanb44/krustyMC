@@ -34,7 +34,7 @@ const ERROR_BANIP_FAILED: CommandErrorType<0> = CommandErrorType::new(
 );
 
 const ERROR_BANIP_SIMULATED: LiteralCommandErrorType =
-    LiteralCommandErrorType::new("Simulated players have no IP address to ban.");
+    LiteralCommandErrorType::new("pumpkin:commands.banip.simulated");
 
 fn parse_ip(target: &str, server: &Server) -> Result<IpAddr, CommandSyntaxError> {
     if let Ok(ip) = IpAddr::from_str(target) {
@@ -51,7 +51,7 @@ fn parse_ip(target: &str, server: &Server) -> Result<IpAddr, CommandSyntaxError>
 
 fn ban_ip(context: &CommandContext, target: &str, reason: Option<String>) -> CommandExecutorResult {
     let server = context.source.server();
-    let reason = reason.unwrap_or_else(|| "Banned by an operator.".to_string());
+    let reason = reason.unwrap_or_else(|| crate::net::DEFAULT_BAN_REASON.to_string());
 
     let target_ip = parse_ip(target, server)?;
 
@@ -77,7 +77,7 @@ fn ban_ip(context: &CommandContext, target: &str, reason: Option<String>) -> Com
             translation::bedrock::COMMANDS_BANIP_SUCCESS,
             [
                 TextComponent::text(target_ip.to_string()),
-                TextComponent::text(reason),
+                crate::net::ban_reason(&reason),
             ],
         ),
         true,

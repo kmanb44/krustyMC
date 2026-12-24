@@ -13,7 +13,7 @@ use pumpkin_util::text::TextComponent;
 use crate::command::argument_builder::{ArgumentBuilder, argument, command, literal};
 use crate::command::argument_types::core::integer::IntegerArgumentType;
 use crate::command::context::command_context::CommandContext;
-use crate::command::errors::error_types::DISPATCHER_PARSE_EXCEPTION;
+use crate::command::context::command_source::REQUIRES_PLAYER;
 use crate::command::node::dispatcher::CommandDispatcher;
 use crate::command::node::{CommandExecutor, CommandExecutorResult};
 use crate::entity::EntityBase;
@@ -32,11 +32,10 @@ struct StartExecutor {
 // TODO: match vanilla `RaidCommand.start` failure messages, return values and feedback broadcast.
 impl CommandExecutor for StartExecutor {
     fn execute(&self, context: &CommandContext) -> CommandExecutorResult {
-        let player = context.source.as_player().ok_or_else(|| {
-            DISPATCHER_PARSE_EXCEPTION.create_without_context(TextComponent::text(
-                "Only players can execute this command",
-            ))
-        })?;
+        let player = context
+            .source
+            .as_player()
+            .ok_or_else(|| REQUIRES_PLAYER.create_without_context())?;
         let entity = player.get_entity();
         let pos = entity.block_pos.load();
         let world = entity.world.load();
@@ -78,20 +77,21 @@ impl CommandExecutor for StartExecutor {
             player.increment_custom_stat(pumpkin_data::statistic::CustomStatistic::RaidTrigger, 1);
         }
         if is_already_started {
-            context
-                .source
-                .send_feedback(TextComponent::text("Raid already started close by"), false);
+            context.source.send_feedback(
+                TextComponent::pumpkin("commands.raid.start.already", []),
+                false,
+            );
             return Ok(0);
         }
         if raid_created.is_some() {
             context.source.send_feedback(
-                TextComponent::text("Created a raid in your local village"),
+                TextComponent::pumpkin("commands.raid.start.success", []),
                 true,
             );
             Ok(1)
         } else {
             context.source.send_feedback(
-                TextComponent::text("Failed to create a raid in your local village"),
+                TextComponent::pumpkin("commands.raid.start.failed", []),
                 false,
             );
             Ok(0)
@@ -103,11 +103,10 @@ struct StopExecutor;
 
 impl CommandExecutor for StopExecutor {
     fn execute(&self, context: &CommandContext) -> CommandExecutorResult {
-        let player = context.source.as_player().ok_or_else(|| {
-            DISPATCHER_PARSE_EXCEPTION.create_without_context(TextComponent::text(
-                "Only players can execute this command",
-            ))
-        })?;
+        let player = context
+            .source
+            .as_player()
+            .ok_or_else(|| REQUIRES_PLAYER.create_without_context())?;
         let entity = player.get_entity();
         let pos = entity.block_pos.load();
         let world = entity.world.load();
@@ -144,12 +143,12 @@ impl CommandExecutor for StopExecutor {
             }
             context
                 .source
-                .send_feedback(TextComponent::text("Stopped raid"), true);
+                .send_feedback(TextComponent::pumpkin("commands.raid.stop", []), true);
             Ok(1)
         } else {
             context
                 .source
-                .send_feedback(TextComponent::text("No raid here"), false);
+                .send_feedback(TextComponent::pumpkin("commands.raid.none", []), false);
             Ok(0)
         }
     }
@@ -159,11 +158,10 @@ struct CheckExecutor;
 
 impl CommandExecutor for CheckExecutor {
     fn execute(&self, context: &CommandContext) -> CommandExecutorResult {
-        let player = context.source.as_player().ok_or_else(|| {
-            DISPATCHER_PARSE_EXCEPTION.create_without_context(TextComponent::text(
-                "Only players can execute this command",
-            ))
-        })?;
+        let player = context
+            .source
+            .as_player()
+            .ok_or_else(|| REQUIRES_PLAYER.create_without_context())?;
         let entity = player.get_entity();
         let pos = entity.block_pos.load();
         let world = entity.world.load();
@@ -180,30 +178,33 @@ impl CommandExecutor for CheckExecutor {
             raids.get_raid_at(&pos).map(|raid| {
                 let alive = raid.get_total_raiders_alive();
                 let living_health = raid.get_health_of_living_raiders(&world);
-                format!(
-                    "Num groups spawned: {} Raid omen level: {} Num mobs: {} Raid health: {} / {}",
-                    raid.get_groups_spawned(),
-                    raid.get_raid_omen_level(),
-                    alive,
-                    living_health,
-                    raid.total_health
-                )
+                [
+                    raid.get_groups_spawned().to_string(),
+                    raid.get_raid_omen_level().to_string(),
+                    alive.to_string(),
+                    living_health.to_string(),
+                    raid.total_health.to_string(),
+                ]
+                .map(TextComponent::text)
             })
         };
         info.map_or_else(
             || {
-                context
-                    .source
-                    .send_feedback(TextComponent::text("Found no started raids"), false);
+                context.source.send_feedback(
+                    TextComponent::pumpkin("commands.raid.check.none", []),
+                    false,
+                );
                 Ok(0)
             },
             |msg| {
-                context
-                    .source
-                    .send_feedback(TextComponent::text("Found a started raid!"), false);
-                context
-                    .source
-                    .send_feedback(TextComponent::text(msg), false);
+                context.source.send_feedback(
+                    TextComponent::pumpkin("commands.raid.check.found", []),
+                    false,
+                );
+                context.source.send_feedback(
+                    TextComponent::pumpkin("commands.raid.check.info", msg),
+                    false,
+                );
                 Ok(1)
             },
         )
@@ -214,11 +215,10 @@ struct SoundExecutor;
 
 impl CommandExecutor for SoundExecutor {
     fn execute(&self, context: &CommandContext) -> CommandExecutorResult {
-        let player = context.source.as_player().ok_or_else(|| {
-            DISPATCHER_PARSE_EXCEPTION.create_without_context(TextComponent::text(
-                "Only players can execute this command",
-            ))
-        })?;
+        let player = context
+            .source
+            .as_player()
+            .ok_or_else(|| REQUIRES_PLAYER.create_without_context())?;
         let entity = player.get_entity();
         let pos = entity.pos.load();
         let world = entity.world.load();
@@ -237,11 +237,10 @@ struct SpawnLeaderExecutor;
 
 impl CommandExecutor for SpawnLeaderExecutor {
     fn execute(&self, context: &CommandContext) -> CommandExecutorResult {
-        let player = context.source.as_player().ok_or_else(|| {
-            DISPATCHER_PARSE_EXCEPTION.create_without_context(TextComponent::text(
-                "Only players can execute this command",
-            ))
-        })?;
+        let player = context
+            .source
+            .as_player()
+            .ok_or_else(|| REQUIRES_PLAYER.create_without_context())?;
         let entity = player.get_entity();
         let pos = entity.pos.load();
         let world = entity.world.load();
@@ -265,9 +264,10 @@ impl CommandExecutor for SpawnLeaderExecutor {
         }
 
         world.spawn_entity(raider_entity);
-        context
-            .source
-            .send_feedback(TextComponent::text("Spawned a raid captain"), true);
+        context.source.send_feedback(
+            TextComponent::pumpkin("commands.raid.spawnleader", []),
+            true,
+        );
         Ok(1)
     }
 }
@@ -276,11 +276,10 @@ struct SetOmenExecutor;
 
 impl CommandExecutor for SetOmenExecutor {
     fn execute(&self, context: &CommandContext) -> CommandExecutorResult {
-        let player = context.source.as_player().ok_or_else(|| {
-            DISPATCHER_PARSE_EXCEPTION.create_without_context(TextComponent::text(
-                "Only players can execute this command",
-            ))
-        })?;
+        let player = context
+            .source
+            .as_player()
+            .ok_or_else(|| REQUIRES_PLAYER.create_without_context())?;
         let entity = player.get_entity();
         let pos = entity.block_pos.load();
         let world = entity.world.load();
@@ -298,9 +297,9 @@ impl CommandExecutor for SetOmenExecutor {
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             raids
                 .get_raid_at_mut(&pos)
-                .map_or(Err("No raid found here"), |raid| {
+                .map_or(Err("commands.raid.none"), |raid| {
                     if level > 5 {
-                        Err("Sorry, the max raid omen level you can set is 5")
+                        Err("commands.raid.setomen.max")
                     } else {
                         let before = raid.get_raid_omen_level();
                         raid.set_raid_omen_level(level);
@@ -311,9 +310,13 @@ impl CommandExecutor for SetOmenExecutor {
         match res {
             Ok(before) => {
                 context.source.send_feedback(
-                    TextComponent::text(format!(
-                        "Changed village's raid omen level from {before} to {level}"
-                    )),
+                    TextComponent::pumpkin(
+                        "commands.raid.setomen.changed",
+                        [
+                            TextComponent::text(before.to_string()),
+                            TextComponent::text(level.to_string()),
+                        ],
+                    ),
                     true,
                 );
                 Ok(1)
@@ -321,7 +324,7 @@ impl CommandExecutor for SetOmenExecutor {
             Err(msg) => {
                 context
                     .source
-                    .send_feedback(TextComponent::text(msg), false);
+                    .send_feedback(TextComponent::pumpkin(msg, []), false);
                 Ok(0)
             }
         }
@@ -332,11 +335,10 @@ struct GlowExecutor;
 
 impl CommandExecutor for GlowExecutor {
     fn execute(&self, context: &CommandContext) -> CommandExecutorResult {
-        let player = context.source.as_player().ok_or_else(|| {
-            DISPATCHER_PARSE_EXCEPTION.create_without_context(TextComponent::text(
-                "Only players can execute this command",
-            ))
-        })?;
+        let player = context
+            .source
+            .as_player()
+            .ok_or_else(|| REQUIRES_PLAYER.create_without_context())?;
         let entity = player.get_entity();
         let pos = entity.block_pos.load();
         let world = entity.world.load();
@@ -358,7 +360,7 @@ impl CommandExecutor for GlowExecutor {
             || {
                 context
                     .source
-                    .send_feedback(TextComponent::text("No raid found here"), false);
+                    .send_feedback(TextComponent::pumpkin("commands.raid.none", []), false);
                 Ok(0)
             },
             |raider_uuids| {

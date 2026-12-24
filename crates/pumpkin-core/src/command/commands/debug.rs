@@ -68,21 +68,18 @@ impl CommandExecutor for DebugStopExecutor {
             TextComponent::text(result.ticks.to_string()),
             TextComponent::text(format!("{tps:.2}")),
         ];
-        let feedback = if matches!(context.source.output, CommandSender::Player(_)) {
-            TextComponent::translate_cross(
-                translation::java::COMMANDS_DEBUG_STOPPED,
-                translation::bedrock::COMMANDS_DEBUG_STOP,
-                arguments,
-            )
+        // Bedrock's debug-stop translation uses printf-style placeholders that the
+        // server-side console renderer cannot resolve, so only players get it.
+        let bedrock_key = if matches!(context.source.output, CommandSender::Player(_)) {
+            translation::bedrock::COMMANDS_DEBUG_STOP
         } else {
-            // Bedrock's debug-stop translation uses printf-style placeholders that the
-            // server-side console renderer cannot resolve. Non-player command sources need
-            // an already-rendered message; players still receive their native translation.
-            TextComponent::text(format!(
-                "Stopped tick profiling after {seconds:.2} second(s) and {} tick(s) ({tps:.2} tick(s) per second)",
-                result.ticks
-            ))
+            translation::java::COMMANDS_DEBUG_STOPPED
         };
+        let feedback = TextComponent::translate_cross(
+            translation::java::COMMANDS_DEBUG_STOPPED,
+            bedrock_key,
+            arguments,
+        );
         context.source.send_feedback(feedback, true);
 
         Ok(result.command_result())

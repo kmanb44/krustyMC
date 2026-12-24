@@ -105,11 +105,10 @@ impl PumpkinError for BlockPlacingError {
         }
     }
 
-    fn client_kick_reason(&self) -> Option<String> {
+    fn client_kick_reason(&self) -> Option<TextComponent> {
         match self {
             Self::BlockOutOfReach | Self::BlockOutOfWorld | Self::InvalidGamemode => None,
-            Self::InvalidBlockFace => Some("Invalid block face".into()),
-            Self::InvalidHand => Some("Invalid hand".into()),
+            Self::InvalidBlockFace | Self::InvalidHand => Some(super::packet_error()),
         }
     }
 }
@@ -143,65 +142,44 @@ impl PumpkinError for ChatError {
         Level::WARN
     }
 
-    fn client_kick_reason(&self) -> Option<String> {
+    fn client_kick_reason(&self) -> Option<TextComponent> {
         match self {
-            Self::OversizedMessage => Some("Chat message too long".into()),
-            Self::IllegalCharacters => Some(
-                TextComponent::translate_cross(
-                    translation::java::MULTIPLAYER_DISCONNECT_ILLEGAL_CHARACTERS,
-                    translation::java::MULTIPLAYER_DISCONNECT_ILLEGAL_CHARACTERS,
-                    [],
-                )
-                .get_text(),
-            ),
-            Self::UnsignedChat => Some(
-                TextComponent::translate_cross(
-                    translation::java::MULTIPLAYER_DISCONNECT_UNSIGNED_CHAT,
-                    translation::java::MULTIPLAYER_DISCONNECT_UNSIGNED_CHAT,
-                    [],
-                )
-                .get_text(),
-            ),
-            Self::TooManyPendingChats => Some(
-                TextComponent::translate_cross(
-                    translation::java::MULTIPLAYER_DISCONNECT_TOO_MANY_PENDING_CHATS,
-                    translation::java::MULTIPLAYER_DISCONNECT_TOO_MANY_PENDING_CHATS,
-                    [],
-                )
-                .get_text(),
-            ),
-            Self::ChatValidationFailed => Some(
-                TextComponent::translate_cross(
-                    translation::java::MULTIPLAYER_DISCONNECT_CHAT_VALIDATION_FAILED,
-                    translation::java::MULTIPLAYER_DISCONNECT_CHAT_VALIDATION_FAILED,
-                    [],
-                )
-                .get_text(),
-            ),
-            Self::OutOfOrderChat => Some(
-                TextComponent::translate_cross(
-                    translation::java::MULTIPLAYER_DISCONNECT_OUT_OF_ORDER_CHAT,
-                    translation::java::MULTIPLAYER_DISCONNECT_OUT_OF_ORDER_CHAT,
-                    [],
-                )
-                .get_text(),
-            ),
-            Self::ExpiredPublicKey => Some(
-                TextComponent::translate_cross(
-                    translation::java::MULTIPLAYER_DISCONNECT_EXPIRED_PUBLIC_KEY,
-                    translation::java::MULTIPLAYER_DISCONNECT_EXPIRED_PUBLIC_KEY,
-                    [],
-                )
-                .get_text(),
-            ),
-            Self::InvalidPublicKey => Some(
-                TextComponent::translate_cross(
-                    translation::java::MULTIPLAYER_DISCONNECT_INVALID_PUBLIC_KEY_SIGNATURE,
-                    translation::java::MULTIPLAYER_DISCONNECT_INVALID_PUBLIC_KEY_SIGNATURE,
-                    [],
-                )
-                .get_text(),
-            ),
+            Self::OversizedMessage => Some(super::packet_error()),
+            Self::IllegalCharacters => Some(TextComponent::translate_cross(
+                translation::java::MULTIPLAYER_DISCONNECT_ILLEGAL_CHARACTERS,
+                translation::java::MULTIPLAYER_DISCONNECT_ILLEGAL_CHARACTERS,
+                [],
+            )),
+            Self::UnsignedChat => Some(TextComponent::translate_cross(
+                translation::java::MULTIPLAYER_DISCONNECT_UNSIGNED_CHAT,
+                translation::java::MULTIPLAYER_DISCONNECT_UNSIGNED_CHAT,
+                [],
+            )),
+            Self::TooManyPendingChats => Some(TextComponent::translate_cross(
+                translation::java::MULTIPLAYER_DISCONNECT_TOO_MANY_PENDING_CHATS,
+                translation::java::MULTIPLAYER_DISCONNECT_TOO_MANY_PENDING_CHATS,
+                [],
+            )),
+            Self::ChatValidationFailed => Some(TextComponent::translate_cross(
+                translation::java::MULTIPLAYER_DISCONNECT_CHAT_VALIDATION_FAILED,
+                translation::java::MULTIPLAYER_DISCONNECT_CHAT_VALIDATION_FAILED,
+                [],
+            )),
+            Self::OutOfOrderChat => Some(TextComponent::translate_cross(
+                translation::java::MULTIPLAYER_DISCONNECT_OUT_OF_ORDER_CHAT,
+                translation::java::MULTIPLAYER_DISCONNECT_OUT_OF_ORDER_CHAT,
+                [],
+            )),
+            Self::ExpiredPublicKey => Some(TextComponent::translate_cross(
+                translation::java::MULTIPLAYER_DISCONNECT_EXPIRED_PUBLIC_KEY,
+                translation::java::MULTIPLAYER_DISCONNECT_EXPIRED_PUBLIC_KEY,
+                [],
+            )),
+            Self::InvalidPublicKey => Some(TextComponent::translate_cross(
+                translation::java::MULTIPLAYER_DISCONNECT_INVALID_PUBLIC_KEY_SIGNATURE,
+                translation::java::MULTIPLAYER_DISCONNECT_INVALID_PUBLIC_KEY_SIGNATURE,
+                [],
+            )),
         }
     }
 }

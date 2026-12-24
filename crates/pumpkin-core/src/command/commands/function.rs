@@ -22,10 +22,10 @@ static ERROR_UNKNOWN_FUNCTION: CommandErrorType<1> = CommandErrorType::new(
 );
 
 static ERROR_CHAIN_LIMIT_EXCEEDED: LiteralCommandErrorType =
-    LiteralCommandErrorType::new("Maximum number of nested function calls reached");
+    LiteralCommandErrorType::new("pumpkin:commands.function.too_nested");
 
 static ERROR_COMMAND_CHAIN_LIMIT_EXCEEDED: LiteralCommandErrorType =
-    LiteralCommandErrorType::new("Maximum number of commands in a function chain reached");
+    LiteralCommandErrorType::new("pumpkin:commands.function.too_many_commands");
 
 struct FunctionSuggestionProvider;
 

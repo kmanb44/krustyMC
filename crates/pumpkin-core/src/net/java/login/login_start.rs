@@ -1,5 +1,6 @@
 #[allow(clippy::wildcard_imports)]
 use super::*;
+use crate::net::java::packet_error;
 
 impl PendingConnection {
     pub async fn handle_login_start(
@@ -12,8 +13,8 @@ impl PendingConnection {
         // A second login start would replace an already authenticated profile
         // with a freshly claimed name and uuid.
         if self.login_started {
-            self.kick(TextComponent::text("Unexpected login start"))
-                .await;
+            debug!("Unexpected login start");
+            self.kick(packet_error()).await;
             return Some(PacketHandlerResult::Stop);
         }
         self.login_started = true;
@@ -30,8 +31,8 @@ impl PendingConnection {
         }
 
         if !is_valid_player_name(&login_start.name) {
-            self.kick(TextComponent::text("Invalid characters in username"))
-                .await;
+            debug!("Invalid characters in username");
+            self.kick(packet_error()).await;
             return Some(PacketHandlerResult::Stop);
         }
 
@@ -57,7 +58,12 @@ impl PendingConnection {
                     self.finish_login(server, &profile).await
                 }
                 Err(error) => {
-                    self.kick(TextComponent::text(error.to_string())).await;
+                    self.kick(TextComponent::translate_cross(
+                        translation::java::DISCONNECT_LOGINFAILEDINFO,
+                        translation::bedrock::DISCONNECT_LOGINFAILEDINFO,
+                        [TextComponent::text(error.to_string())],
+                    ))
+                    .await;
                     Some(PacketHandlerResult::Stop)
                 }
             }

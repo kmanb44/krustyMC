@@ -49,7 +49,7 @@ impl RunFunction {
                     position,
                     rotation,
                     "Enchantment".to_string(),
-                    TextComponent::text("Enchantment"),
+                    TextComponent::pumpkin("enchantment.source_name", []),
                     server.clone(),
                 );
                 src.silent = true;

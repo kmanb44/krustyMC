@@ -326,6 +326,8 @@ mod override_tests {
     use pumpkin_util::PermissionLvl;
     use pumpkin_util::permission::{PermissionDefault, PermissionManager};
 
+    use pumpkin_util::translation::{Locale, get_translation};
+
     use super::default_dispatcher;
 
     fn disabled(config: &mut CommandsConfig, name: &str) {
@@ -401,6 +403,17 @@ mod override_tests {
 
         assert!(!dispatcher.is_disabled("notacommand"));
         assert!(dispatcher.has_command("gamemode"));
+    }
+
+    #[test]
+    fn every_command_description_is_translatable() {
+        let dispatcher = default_dispatcher(&PermissionManager::new(), &CommandsConfig::default());
+
+        for (name, description) in dispatcher.get_all_commands() {
+            let key = format!("pumpkin:help.description.{name}");
+            assert_eq!(get_translation(&key, Locale::EnUs), description, "{name}");
+            assert_ne!(get_translation(&key, Locale::FrFr), description, "{name}");
+        }
     }
 
     #[test]

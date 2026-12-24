@@ -21,7 +21,7 @@ impl JavaClient {
             player_entity.set_sneaking(sneaking);
         }
         let Ok(action) = ActionType::try_from(interact.r#type.0) else {
-            self.try_kick(&TextComponent::text("Invalid action type"));
+            self.kick_invalid_packet("Invalid action type");
             return;
         };
 

@@ -3578,13 +3578,10 @@ impl Player {
                 ClientPlatform::Java(client) => {
                     if let Err(e) = client.handle_play_packet(&player_arc, &server_arc, &packet) {
                         if e.is_kick() {
-                            if let Some(kick_reason) = e.client_kick_reason() {
-                                client.try_kick(&TextComponent::text(kick_reason));
-                            } else {
-                                client.try_kick(&TextComponent::text(format!(
-                                    "Error while handling incoming packet {e}"
-                                )));
-                            }
+                            client.try_kick(
+                                &e.client_kick_reason()
+                                    .unwrap_or_else(crate::net::java::packet_error),
+                            );
                         }
                         log_at_level!(
                             e.severity(),
@@ -6589,7 +6586,9 @@ impl Player {
                 return;
             }
         }
-        self.client.try_kick(reason, message);
+        let locale = self.text_locale();
+        self.client
+            .try_kick(reason, &message.clone().localized(locale));
     }
 
     /// Updates the last action time to now. Call this on player actions like movement, chat, etc.
@@ -7064,7 +7063,7 @@ impl Player {
         log_to_console: bool,
     ) {
         let string_reason = reason.clone().map_or_else(
-            || "Banned by an operator.".to_string(),
+            || crate::net::DEFAULT_BAN_REASON.to_string(),
             pumpkin_util::text::TextComponent::get_text,
         );
         let source_str = source.unwrap_or_else(|| "Plugin".to_string());
@@ -7135,7 +7134,7 @@ impl Player {
             return;
         };
         let string_reason = reason.clone().map_or_else(
-            || "Banned by an operator.".to_string(),
+            || crate::net::DEFAULT_BAN_REASON.to_string(),
             pumpkin_util::text::TextComponent::get_text,
         );
         let source_str = source.unwrap_or_else(|| "Plugin".to_string());
@@ -7553,6 +7552,33 @@ impl Player {
         u32::from(i.max(j))
     }
 
+    /// The language Pumpkin's own texts are sent in to this player.
+    pub fn text_locale(&self) -> Locale {
+        Locale::from_str(&self.config.load().locale).unwrap_or(Locale::EnUs)
+    }
+
+    /// Sends a chat line without a signature, such as `/say`, on either edition.
+    pub fn send_broadcast(
+        &self,
+        message: &TextComponent,
+        chat_type: u8,
+        sender_name: &TextComponent,
+        target_name: Option<&TextComponent>,
+    ) {
+        let locale = self.text_locale();
+        let message = message.clone().localized(locale);
+        let sender_name = sender_name.clone().localized(locale);
+        self.try_enqueue_packet_editioned(
+            &CDisguisedChatMessage::new(
+                &message,
+                (chat_type + 1).into(),
+                &sender_name,
+                target_name,
+            ),
+            &SText::new(message.clone().get_text(), sender_name.clone().get_text()),
+        );
+    }
+
     pub fn send_message(
         &self,
         message: &TextComponent,
@@ -7563,7 +7589,7 @@ impl Player {
         self.try_send_client_packet(&CDisguisedChatMessage::new(
             message,
             (chat_type + 1).into(),
-            sender_name,
+            &sender_name.clone().localized(self.text_locale()),
             target_name,
         ));
     }
@@ -7691,8 +7717,9 @@ impl Player {
     }
 
     pub fn send_system_message_raw(&self, text: &TextComponent, overlay: bool) {
+        let locale = self.text_locale();
+        let text = &text.clone().localized(locale);
         let je_packet = CSystemChatMessage::new(text, overlay);
-        let locale = Locale::from_str(&self.config.load().locale).unwrap_or(Locale::EnUs);
         let be_packet = match &*text.0.content {
             pumpkin_util::text::TextContent::Translate {
                 translate,

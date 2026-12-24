@@ -1,5 +1,6 @@
 #[allow(clippy::wildcard_imports)]
 use super::*;
+use crate::net::java::packet_error;
 use pumpkin_util::version::JavaMinecraftVersion;
 use tracing::warn;
 
@@ -69,7 +70,8 @@ impl PendingConnection {
         debug!("Handling encryption");
         let profile_name = {
             let Some(profile) = self.gameprofile.as_ref() else {
-                self.kick(TextComponent::text("No `GameProfile`")).await;
+                debug!("No `GameProfile`");
+                self.kick(packet_error()).await;
                 return Some(PacketHandlerResult::Stop);
             };
             profile.name.clone()
@@ -103,14 +105,16 @@ impl PendingConnection {
                     EncryptionError::FailedDecrypt => "Failed to decrypt shared secret".to_owned(),
                     error => error.to_string(),
                 };
-                self.kick(TextComponent::text(reason)).await;
+                debug!("{reason}");
+                self.kick(packet_error()).await;
                 return Some(PacketHandlerResult::Stop);
             }
         };
 
         let confirms_options = self.version.load() >= JavaMinecraftVersion::V_26_4;
         if !confirms_options && let Err(error) = self.set_encryption(&stream_keys).await {
-            self.kick(TextComponent::text(error.to_string())).await;
+            debug!("Failed to enable encryption: {error}");
+            self.kick(packet_error()).await;
             return Some(PacketHandlerResult::Stop);
         }
 
@@ -129,7 +133,21 @@ impl PendingConnection {
                             translation::bedrock::DISCONNECT_LOGINFAILEDINFO_INVALIDSESSION,
                             [],
                         ),
-                        e => TextComponent::text(e.to_string()),
+                        AuthError::Banned => TextComponent::translate_cross(
+                            translation::java::DISCONNECT_LOGINFAILEDINFO_USERBANNED,
+                            translation::java::DISCONNECT_LOGINFAILEDINFO_USERBANNED,
+                            [],
+                        ),
+                        AuthError::DisallowedAction => TextComponent::translate_cross(
+                            translation::java::DISCONNECT_LOGINFAILEDINFO_INSUFFICIENTPRIVILEGES,
+                            translation::java::DISCONNECT_LOGINFAILEDINFO_INSUFFICIENTPRIVILEGES,
+                            [],
+                        ),
+                        e => TextComponent::translate_cross(
+                            translation::java::DISCONNECT_LOGINFAILEDINFO,
+                            translation::bedrock::DISCONNECT_LOGINFAILEDINFO,
+                            [TextComponent::text(e.to_string())],
+                        ),
                     })
                     .await;
                     return Some(PacketHandlerResult::Stop);
@@ -151,12 +169,13 @@ impl PendingConnection {
         server: &Arc<Server>,
     ) -> Option<PacketHandlerResult> {
         let Some(stream_keys) = self.pending_stream_keys.take() else {
-            self.kick(TextComponent::text("Unexpected acknowledgement packet"))
-                .await;
+            debug!("Unexpected acknowledgement packet");
+            self.kick(packet_error()).await;
             return Some(PacketHandlerResult::Stop);
         };
         if let Err(error) = self.set_encryption(&stream_keys).await {
-            self.kick(TextComponent::text(error.to_string())).await;
+            debug!("Failed to enable encryption: {error}");
+            self.kick(packet_error()).await;
             return Some(PacketHandlerResult::Stop);
         }
         self.finish_encrypted_login(server).await
@@ -226,7 +245,11 @@ impl PendingConnection {
                 player_name: profile.name.clone(),
                 player_uuid: profile.id,
                 ip_address: self.address,
-                kick_message: TextComponent::text("Disconnected"),
+                kick_message: TextComponent::translate_cross(
+                    translation::java::MULTIPLAYER_DISCONNECT_GENERIC,
+                    translation::java::MULTIPLAYER_DISCONNECT_GENERIC,
+                    [],
+                ),
                 cancelled: false,
             };
         pre_login_event = server.plugin_manager.fire(server, pre_login_event).await;

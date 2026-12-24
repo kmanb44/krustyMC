@@ -86,7 +86,7 @@ impl JavaClient {
                 player.send_client_information();
             }
         } else {
-            self.try_kick(&TextComponent::text("Invalid hand or chat type"));
+            self.kick_invalid_packet("Invalid hand or chat type");
         }
     }
 }

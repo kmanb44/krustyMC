@@ -485,6 +485,56 @@ impl ClientPlatform {
     }
 }
 
+fn is_default_packet_spam_text(configured: &str) -> bool {
+    configured == pumpkin_config::PacketLimiterConfig::default().kick_message
+}
+
+/// The packet limiter's kick text, translated by the client unless the config changed it.
+pub(crate) fn packet_spam_reason(configured: &str) -> TextComponent {
+    if is_default_packet_spam_text(configured) {
+        TextComponent::translate_cross(
+            translation::java::DISCONNECT_SPAM,
+            translation::java::DISCONNECT_SPAM,
+            [],
+        )
+    } else {
+        TextComponent::text(configured.to_owned())
+    }
+}
+
+/// Like [`packet_spam_reason`], but translated here: Bedrock kicks carry a plain string.
+pub(crate) fn bedrock_packet_spam_reason(
+    configured: &str,
+    player: Option<&crate::entity::player::Player>,
+) -> String {
+    if is_default_packet_spam_text(configured) {
+        TextComponent::pumpkin("disconnect.packet_spam", [])
+            .localized(player.map_or(
+                pumpkin_util::translation::Locale::EnUs,
+                crate::entity::player::Player::text_locale,
+            ))
+            .get_text()
+    } else {
+        configured.to_owned()
+    }
+}
+
+/// The reason stored when a ban gives none.
+pub(crate) const DEFAULT_BAN_REASON: &str = "Banned by an operator.";
+
+/// A stored ban reason, translated when it is the default one.
+pub(crate) fn ban_reason(reason: &str) -> TextComponent {
+    if reason == DEFAULT_BAN_REASON {
+        TextComponent::translate_cross(
+            translation::java::MULTIPLAYER_DISCONNECT_BANNED_REASON_DEFAULT,
+            translation::java::MULTIPLAYER_DISCONNECT_BANNED_REASON_DEFAULT,
+            [],
+        )
+    } else {
+        TextComponent::text(reason.to_owned())
+    }
+}
+
 pub async fn can_not_join(
     profile: &GameProfile,
     address: &SocketAddr,
@@ -503,7 +553,7 @@ pub async fn can_not_join(
         let text = TextComponent::translate_cross(
             translation::java::MULTIPLAYER_DISCONNECT_BANNED_REASON,
             translation::java::MULTIPLAYER_DISCONNECT_BANNED_REASON,
-            [TextComponent::text(entry.reason.clone())],
+            [ban_reason(&entry.reason)],
         );
         return Some(match entry.expires {
             Some(expires) => text.add_child(TextComponent::translate_cross(
@@ -549,7 +599,7 @@ pub async fn can_not_join(
         let text = TextComponent::translate_cross(
             translation::java::MULTIPLAYER_DISCONNECT_BANNED_IP_REASON,
             translation::java::MULTIPLAYER_DISCONNECT_BANNED_IP_REASON,
-            [TextComponent::text(entry.reason.clone())],
+            [ban_reason(&entry.reason)],
         );
         return Some(match entry.expires {
             Some(expires) => text.add_child(TextComponent::translate_cross(

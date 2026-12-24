@@ -86,7 +86,7 @@ impl CommandExecutor for BanListCommandExecutor {
                         [
                             TextComponent::text(entry.name),
                             TextComponent::text(entry.source),
-                            TextComponent::text(entry.reason),
+                            crate::net::ban_reason(&entry.reason),
                         ],
                     ),
                     false,

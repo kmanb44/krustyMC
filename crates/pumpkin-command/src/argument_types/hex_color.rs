@@ -1,7 +1,7 @@
 use crate::argument_types::argument_type::{ArgumentType, JavaClientArgumentType};
 use crate::context::command_context::CommandContext;
 use crate::errors::command_syntax_error::CommandSyntaxError;
-use crate::errors::error_types::{CommandErrorType, DISPATCHER_PARSE_EXCEPTION};
+use crate::errors::error_types::CommandErrorType;
 use crate::string_reader::StringReader;
 use crate::suggestion::suggestions::{Suggestions, SuggestionsBuilder};
 use pumpkin_data::translation::java::ARGUMENT_HEXCOLOR_INVALID;
@@ -100,10 +100,7 @@ impl HexColorArgumentType {
             b'd' | b'D' => Ok(0xD),
             b'e' | b'E' => Ok(0xE),
             b'f' | b'F' => Ok(0xF),
-            _ => Err(DISPATCHER_PARSE_EXCEPTION.create(
-                reader,
-                TextComponent::text(format!("Error at index {index} in: \"{slice}\"")),
-            )),
+            _ => Err(INVALID_HEX_ERROR_TYPE.create(reader, TextComponent::text(slice.to_owned()))),
         }
     }
 }

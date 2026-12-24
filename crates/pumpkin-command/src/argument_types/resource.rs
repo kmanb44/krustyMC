@@ -222,9 +222,11 @@ impl ResourceArgument {
         name: &str,
         registry_key: &Identifier,
     ) -> Result<&'static T, CommandSyntaxError> {
-        let missing_argument = DISPATCHER_PARSE_EXCEPTION.create_without_context(
-            TextComponent::text(format!("Could not find argument with name '{name}'")),
-        );
+        let missing_argument =
+            DISPATCHER_PARSE_EXCEPTION.create_without_context(TextComponent::pumpkin(
+                "command.argument_missing",
+                [TextComponent::text(name.to_owned())],
+            ));
         let node = context
             .nodes
             .iter()

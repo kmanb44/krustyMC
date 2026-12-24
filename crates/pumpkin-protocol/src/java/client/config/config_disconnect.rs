@@ -24,7 +24,9 @@ impl ClientPacket for CConfigDisconnect<'_> {
         mut write: impl std::io::Write,
         version: &JavaMinecraftVersion,
     ) -> Result<(), crate::ser::WritingError> {
-        // The reason is a text component (NBT since 1.20.3), not a plain string.
-        write.write_component(&TextComponent::text(self.reason.to_string()), version)
+        // `reason` is a component as JSON, or plain text from plugins.
+        let reason = serde_json::from_str::<TextComponent>(self.reason)
+            .unwrap_or_else(|_| TextComponent::text(self.reason.to_string()));
+        write.write_component(&reason, version)
     }
 }

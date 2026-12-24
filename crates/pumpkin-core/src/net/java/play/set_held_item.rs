@@ -6,7 +6,7 @@ impl JavaClient {
         player.update_last_action_time();
         let slot = held.slot;
         if !(0..=8).contains(&slot) {
-            self.try_kick(&TextComponent::text("Invalid held slot"));
+            self.kick_invalid_packet("Invalid held slot");
             return;
         }
         let slot = slot as u8;

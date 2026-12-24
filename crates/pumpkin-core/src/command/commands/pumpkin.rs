@@ -198,7 +198,8 @@ async fn fetch_sponsors() -> TextComponent {
         .unwrap_or_default();
     let response = client.get(url).send().await;
 
-    let mut sponsors_text = TextComponent::text("Pumpkin Sponsors:\n")
+    let mut sponsors_text = TextComponent::pumpkin("commands.pumpkin.sponsors.title", [])
+        .add_child(TextComponent::text("\n"))
         .color_named(NamedColor::Gold)
         .bold();
 
@@ -217,7 +218,8 @@ async fn fetch_sponsors() -> TextComponent {
 
         if current.is_empty() {
             sponsors_text = sponsors_text.add_child(
-                TextComponent::text("No active sponsors at the moment.\n")
+                TextComponent::pumpkin("commands.pumpkin.sponsors.none", [])
+                    .add_child(TextComponent::text("\n"))
                     .color_named(NamedColor::White),
             );
         } else {
@@ -240,16 +242,21 @@ async fn fetch_sponsors() -> TextComponent {
         }
 
         sponsors_text = sponsors_text.add_child(
-            TextComponent::text("\nSupport Pumpkin: ")
+            TextComponent::text("\n")
+                .add_child(TextComponent::pumpkin(
+                    "commands.pumpkin.sponsors.support",
+                    [],
+                ))
                 .color_named(NamedColor::Gray)
                 .add_child(
-                    TextComponent::text("[Become a Sponsor]")
+                    TextComponent::pumpkin("commands.pumpkin.sponsors.become", [])
                         .click_event(ClickEvent::OpenUrl {
                             url: Cow::from(SPONSOR_URL),
                         })
-                        .hover_event(HoverEvent::show_text(TextComponent::text(format!(
-                            "Click to open {SPONSOR_URL}"
-                        ))))
+                        .hover_event(HoverEvent::show_text(TextComponent::pumpkin(
+                            "update.open",
+                            [TextComponent::text(SPONSOR_URL)],
+                        )))
                         .color_named(NamedColor::Green)
                         .bold()
                         .underlined(),
@@ -260,16 +267,18 @@ async fn fetch_sponsors() -> TextComponent {
     }
 
     sponsors_text.add_child(
-        TextComponent::text("Unable to load sponsors.\n")
+        TextComponent::pumpkin("commands.pumpkin.sponsors.failed", [])
+            .add_child(TextComponent::text("\n"))
             .color_named(NamedColor::Red)
             .add_child(
-                TextComponent::text("[Become a Sponsor]")
+                TextComponent::pumpkin("commands.pumpkin.sponsors.become", [])
                     .click_event(ClickEvent::OpenUrl {
                         url: Cow::from(SPONSOR_URL),
                     })
-                    .hover_event(HoverEvent::show_text(TextComponent::text(format!(
-                        "Click to open {SPONSOR_URL}"
-                    ))))
+                    .hover_event(HoverEvent::show_text(TextComponent::pumpkin(
+                        "update.open",
+                        [TextComponent::text(SPONSOR_URL)],
+                    )))
                     .color_named(NamedColor::Green)
                     .bold()
                     .underlined(),
@@ -286,7 +295,7 @@ fn fetch_sponsors_cached() -> TextComponent {
         return cache.data.clone();
     }
 
-    TextComponent::text("Unable to load sponsors").color_named(NamedColor::Red)
+    TextComponent::pumpkin("commands.pumpkin.sponsors.failed", []).color_named(NamedColor::Red)
 }
 
 #[expect(clippy::too_many_lines)]
@@ -308,9 +317,10 @@ impl CommandExecutor for Executor {
         );
         msg = msg.add_child(
             TextComponent::text(version_translation.clone())
-                .hover_event(HoverEvent::show_text(TextComponent::text(format!(
-                    "Commit: {GIT_HASH_FULL}\n\nClick to copy version\nRun /pumpkin contributors to see all contributors"
-                ))))
+                .hover_event(HoverEvent::show_text(TextComponent::pumpkin(
+                    "commands.pumpkin.version.details",
+                    [TextComponent::text(GIT_HASH_FULL)],
+                )))
                 .click_event(ClickEvent::CopyToClipboard {
                     value: Cow::from(version_translation.replace('\n', "")),
                 })
@@ -395,27 +405,33 @@ impl CommandExecutor for Executor {
         msg = msg.add_child(TextComponent::text("  "));
 
         msg = msg.add_child(
-            TextComponent::text("[Sponsor]")
-                .click_event(ClickEvent::OpenUrl {
-                    url: Cow::from(SPONSOR_URL),
-                })
-                .hover_event(HoverEvent::show_text(TextComponent::text(format!(
-                    "Click to open {SPONSOR_URL}\nRun /pumpkin contributors to see active sponsors"
-                ))))
-                .rainbow()
-                .bold()
-                .underlined(),
+            TextComponent::text(get_translation_text(
+                "pumpkin:commands.pumpkin.sponsor",
+                locale,
+                vec![],
+            ))
+            .click_event(ClickEvent::OpenUrl {
+                url: Cow::from(SPONSOR_URL),
+            })
+            .hover_event(HoverEvent::show_text(TextComponent::pumpkin(
+                "commands.pumpkin.sponsor.hover",
+                [TextComponent::text(SPONSOR_URL)],
+            )))
+            .rainbow()
+            .bold()
+            .underlined(),
         );
 
         msg = msg.add_child(TextComponent::text("  "));
 
         msg = msg.add_child(
-            TextComponent::text("[Contributors]")
+            TextComponent::pumpkin("commands.pumpkin.contributors", [])
                 .click_event(ClickEvent::RunCommand {
                     command: Cow::from("/pumpkin contributors"),
                 })
-                .hover_event(HoverEvent::show_text(TextComponent::text(
-                    "Click to run /pumpkin contributors",
+                .hover_event(HoverEvent::show_text(TextComponent::pumpkin(
+                    "commands.pumpkin.contributors.hover",
+                    [],
                 )))
                 .color_named(NamedColor::Yellow)
                 .bold()
@@ -433,8 +449,9 @@ fn format_contributors_message(
     sponsors_msg: TextComponent,
 ) -> TextComponent {
     if contributors.is_empty() {
-        let mut msg =
-            TextComponent::text("Unable to load contributors.\n\n").color_named(NamedColor::Red);
+        let mut msg = TextComponent::pumpkin("commands.pumpkin.contributors.failed", [])
+            .add_child(TextComponent::text("\n\n"))
+            .color_named(NamedColor::Red);
         msg = msg.add_child(sponsors_msg);
         return msg;
     }
@@ -446,9 +463,13 @@ fn format_contributors_message(
         .collect::<Vec<_>>()
         .join(", ");
 
-    let mut msg = TextComponent::text(format!("Pumpkin Contributors ({count}):\n"))
-        .color_named(NamedColor::Green)
-        .bold();
+    let mut msg = TextComponent::pumpkin(
+        "commands.pumpkin.contributors.title",
+        [TextComponent::text(count.to_string())],
+    )
+    .add_child(TextComponent::text("\n"))
+    .color_named(NamedColor::Green)
+    .bold();
     msg = msg.add_child(
         TextComponent::text(contributor_names)
             .gradient_named(&[NamedColor::DarkGreen, NamedColor::Green]),
@@ -474,7 +495,7 @@ impl CommandExecutor for ContributorsExecutor {
         if has_fresh_contributors && has_fresh_sponsors {
             let contributors = cached_contributors.map(|c| c.data).unwrap_or_default();
             let sponsors_msg = cached_sponsors.map_or_else(
-                || TextComponent::text("Unable to load sponsors"),
+                || TextComponent::pumpkin("commands.pumpkin.sponsors.failed", []),
                 |s| s.data,
             );
             let count = contributors.len();
@@ -488,7 +509,7 @@ impl CommandExecutor for ContributorsExecutor {
             context.source.send_message(msg);
         } else {
             context.source.send_message(
-                TextComponent::text("Fetching Pumpkin contributors and sponsors...")
+                TextComponent::pumpkin("commands.pumpkin.contributors.fetching", [])
                     .color_named(NamedColor::Gray),
             );
         }
@@ -590,11 +611,18 @@ fn format_link_success_message(
     telemetry_enabled: bool,
 ) -> TextComponent {
     let expires_mins = resp.expires_in_secs.div_ceil(60);
-    let mut msg = TextComponent::text("\nPumpkin Account Server Link\n")
+    let mut msg = TextComponent::text("\n")
+        .add_child(TextComponent::pumpkin("commands.pumpkin.link.title", []))
+        .add_child(TextComponent::text("\n"))
         .color_named(NamedColor::Gold)
         .bold();
 
-    msg = msg.add_child(TextComponent::text("  Code: ").color_named(NamedColor::Gray));
+    msg = msg.add_child(
+        TextComponent::text("  ")
+            .add_child(TextComponent::pumpkin("commands.pumpkin.link.code", []))
+            .add_child(TextComponent::text(" "))
+            .color_named(NamedColor::Gray),
+    );
     msg = msg.add_child(
         TextComponent::text(resp.code.clone())
             .color_named(NamedColor::Aqua)
@@ -602,16 +630,27 @@ fn format_link_success_message(
             .click_event(ClickEvent::CopyToClipboard {
                 value: Cow::from(resp.code.clone()),
             })
-            .hover_event(HoverEvent::show_text(TextComponent::text(
-                "Click to copy link code",
+            .hover_event(HoverEvent::show_text(TextComponent::pumpkin(
+                "commands.pumpkin.link.copy",
+                [],
             ))),
     );
     msg = msg.add_child(
-        TextComponent::text(format!(" (expires in {expires_mins}m)\n"))
+        TextComponent::text(" ")
+            .add_child(TextComponent::pumpkin(
+                "commands.pumpkin.link.expires",
+                [TextComponent::text(expires_mins.to_string())],
+            ))
+            .add_child(TextComponent::text("\n"))
             .color_named(NamedColor::DarkGray),
     );
 
-    msg = msg.add_child(TextComponent::text("  Claim: ").color_named(NamedColor::Gray));
+    msg = msg.add_child(
+        TextComponent::text("  ")
+            .add_child(TextComponent::pumpkin("commands.pumpkin.link.claim", []))
+            .add_child(TextComponent::text(" "))
+            .color_named(NamedColor::Gray),
+    );
     msg = msg.add_child(
         TextComponent::text(resp.link_url.clone())
             .color_named(NamedColor::Green)
@@ -620,17 +659,20 @@ fn format_link_success_message(
             .click_event(ClickEvent::OpenUrl {
                 url: Cow::from(resp.link_url.clone()),
             })
-            .hover_event(HoverEvent::show_text(TextComponent::text(
-                "Click to open Pumpkin Account and claim this server",
+            .hover_event(HoverEvent::show_text(TextComponent::pumpkin(
+                "commands.pumpkin.link.open",
+                [],
             ))),
     );
 
     if !telemetry_enabled {
         msg = msg.add_child(
-            TextComponent::text(
-                "\n  Note: Telemetry is disabled in pumpkin.toml ([telemetry] enabled = false). Enable it to see live stats and crash reports.",
-            )
-            .color_named(NamedColor::Yellow),
+            TextComponent::text("\n  ")
+                .add_child(TextComponent::pumpkin(
+                    "commands.pumpkin.link.telemetry_disabled",
+                    [],
+                ))
+                .color_named(NamedColor::Yellow),
         );
     }
 
@@ -698,10 +740,8 @@ const fn is_console_only(source: &CommandSource) -> bool {
 fn execute_link(context: &CommandContext, custom_name: Option<&str>) -> i32 {
     if !is_console_only(&context.source) {
         context.source.send_message(
-            TextComponent::text(
-                "For security, `pumpkin link` can only be executed from the server console.",
-            )
-            .color_named(NamedColor::Red),
+            TextComponent::pumpkin("commands.pumpkin.link.console_only", [])
+                .color_named(NamedColor::Red),
         );
         return 0;
     }
@@ -725,14 +765,14 @@ fn execute_link(context: &CommandContext, custom_name: Option<&str>) -> i32 {
 
     let Some(handle) = rt_handle else {
         context.source.send_message(
-            TextComponent::text("Unable to start async runtime for /pumpkin link.")
+            TextComponent::pumpkin("commands.pumpkin.link.no_runtime", [])
                 .color_named(NamedColor::Red),
         );
         return 0;
     };
 
     context.source.send_message(
-        TextComponent::text("Generating Pumpkin Account link code...")
+        TextComponent::pumpkin("commands.pumpkin.link.generating", [])
             .color_named(NamedColor::Gray),
     );
 
@@ -754,8 +794,11 @@ fn execute_link(context: &CommandContext, custom_name: Option<&str>) -> i32 {
             }
             Err(err) => {
                 source.send_message(
-                    TextComponent::text(format!("Failed to generate server link code: {err}"))
-                        .color_named(NamedColor::Red),
+                    TextComponent::pumpkin(
+                        "commands.pumpkin.link.failed",
+                        [TextComponent::text(err)],
+                    )
+                    .color_named(NamedColor::Red),
                 );
             }
         }

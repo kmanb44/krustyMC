@@ -27,10 +27,13 @@ impl CommandExecutor for TpsExecutor {
             NamedColor::Red
         };
 
-        let message = TextComponent::text("TPS: ")
-            .add_child(TextComponent::text(format!("{tps:.1}")).color_named(tps_color))
-            .add_child(TextComponent::text(" MSPT: "))
-            .add_child(TextComponent::text(format!("{mspt:.2}ms")).color_named(tps_color));
+        let message = TextComponent::pumpkin(
+            "commands.tps.result",
+            [
+                TextComponent::text(format!("{tps:.1}")).color_named(tps_color),
+                TextComponent::text(format!("{mspt:.2}")).color_named(tps_color),
+            ],
+        );
 
         context.source.send_message(message);
 

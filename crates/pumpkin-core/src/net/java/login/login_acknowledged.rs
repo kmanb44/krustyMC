@@ -1,5 +1,6 @@
 #[allow(clippy::wildcard_imports)]
 use super::*;
+use crate::net::java::packet_error;
 use pumpkin_util::version::JavaMinecraftVersion;
 
 impl PendingConnection {
@@ -12,8 +13,8 @@ impl PendingConnection {
         // profile from `SLoginStart` reaches the config phase, and from there the
         // play phase, without ever being authenticated.
         if !self.login_success_sent {
-            self.kick(TextComponent::text("Unexpected login acknowledgement"))
-                .await;
+            debug!("Unexpected login acknowledgement");
+            self.kick(packet_error()).await;
             return Some(PacketHandlerResult::Stop);
         }
         if let Some(compression) = self.requested_compression.take() {

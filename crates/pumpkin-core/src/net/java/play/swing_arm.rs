@@ -10,7 +10,7 @@ impl JavaClient {
     ) {
         player.update_last_action_time();
         let Ok(hand) = Hand::from_packet_id(swing_arm.hand.0) else {
-            self.try_kick(&TextComponent::text("Invalid hand"));
+            self.kick_invalid_packet("Invalid hand");
             return;
         };
 
