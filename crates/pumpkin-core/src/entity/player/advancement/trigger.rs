@@ -178,6 +178,15 @@ pub enum AdvancementTrigger {
     Tick,
 }
 
+/// Conditions the generated advancement data drops, which granted these on the first trigger of their type.
+/// shortcut: hand-copied from the datapack, remove once the generated data carries them.
+fn dropped_conditions_met(id: &str, y: f64) -> bool {
+    match id {
+        "minecraft:adventure/trade_at_world_height" => y >= 319.0,
+        _ => true,
+    }
+}
+
 impl Player {
     /// Evaluates any active criteria listeners for the given trigger type against the provided predicate.
     pub fn trigger_criterion_event(
@@ -195,6 +204,10 @@ impl Player {
         trigger_type: &str,
         predicate_matcher: impl Fn(&CriterionConditions) -> bool,
     ) {
+        let y = adv
+            .player
+            .upgrade()
+            .map_or(f64::MIN, |player| player.position().y);
         let to_finish = {
             let Some(listeners) = adv.active_listeners.get(trigger_type) else {
                 return;
@@ -206,7 +219,9 @@ impl Player {
 
             let mut matched = Vec::new();
             for listener in listeners {
-                if predicate_matcher(&listener.conditions) {
+                if predicate_matcher(&listener.conditions)
+                    && dropped_conditions_met(&listener.advancement.id.to_string(), y)
+                {
                     matched.push((listener.advancement, listener.criterion));
                 }
             }
@@ -1165,4 +1180,17 @@ async fn busy_advancements_preserve_blowback_on_tick_or_disconnect()
     server.stop();
     server.shutdown().await;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dropped_conditions() {
+        let height = "minecraft:adventure/trade_at_world_height";
+        assert!(!dropped_conditions_met(height, 64.0));
+        assert!(dropped_conditions_met(height, 319.0));
+        assert!(dropped_conditions_met("minecraft:adventure/trade", 64.0));
+    }
 }

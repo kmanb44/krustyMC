@@ -1946,6 +1946,20 @@ impl Server {
 
         // Global tasks
         self.player_data_storage.tick(self);
+
+        // Upstream #4332: entities follow the world autosave, like vanilla.
+        let tick = self.tick_count.load(Ordering::Relaxed) as u64;
+        for world in worlds.iter() {
+            let autosave = world.level.autosave_ticks;
+            if autosave > 0
+                && tick > 0
+                && tick.is_multiple_of(autosave)
+                && world.level.save_enabled.load(Ordering::Relaxed)
+            {
+                let world = world.clone();
+                self.spawn_task(async move { world.autosave_entities().await });
+            }
+        }
     }
 
     /// Vanilla `tickChildren` "timeSync": every 20 ticks, also while frozen.

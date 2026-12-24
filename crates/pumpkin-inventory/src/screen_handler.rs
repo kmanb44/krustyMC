@@ -1003,7 +1003,6 @@ pub trait ScreenHandler: Send + Sync {
                             if drop_stack.is_empty() {
                                 break;
                             }
-                            slot.on_take_item(player, &drop_stack);
                             player.drop_item(drop_stack, true);
                         }
                     } else {

@@ -577,6 +577,17 @@ impl Level {
         self.entity_saver.flush_all().await;
     }
 
+    /// Upstream #4332: writes the dirty entity chunks still in memory without unloading them.
+    pub async fn save_loaded_entity_chunks(&self) {
+        let chunks_to_write = self
+            .loaded_entity_chunks
+            .iter()
+            .map(|chunk| (*chunk.key(), chunk.value().clone()))
+            .collect::<Vec<_>>();
+        self.write_entity_chunks(chunks_to_write).await;
+        self.entity_saver.flush_all().await;
+    }
+
     /// Writes region files whose saved chunks have waited long enough.
     pub async fn flush_due_regions(&self) {
         self.chunk_saver.flush_due().await;
@@ -954,7 +965,8 @@ impl Level {
         self: &Arc<Self>,
         chunks: Vec<Vector2<i32>>,
     ) -> Receiver<(Weak<ChunkEntityData>, bool)> {
-        let (sender, receiver) = mpsc::channel(64);
+        // Cached chunks are sent with try_send, so they must all fit or their mobs never appear.
+        let (sender, receiver) = mpsc::channel(chunks.len().max(64));
         let level = self.clone();
 
         self.spawn_task(async move {

@@ -5382,7 +5382,10 @@ impl EntityBase for LivingEntity {
                     // Check main hand (hotbar selected)
                     let held = player.inventory.held_item();
                     if held.are_items_and_components_equal(item) {
-                        player.inventory.set_held_item(finish_using(held));
+                        let stack = finish_using(held);
+                        player.inventory.set_held_item(stack.clone());
+                        // Upstream #5021: the client only predicts the use, so send the result.
+                        player.sync_hand_slot(player.inventory.get_selected_slot() as usize, stack);
                         handled = true;
                     }
 
@@ -5390,9 +5393,11 @@ impl EntityBase for LivingEntity {
                         // Check off-hand
                         let off_hand = player.inventory.off_hand_item();
                         if off_hand.are_items_and_components_equal(item) {
+                            let stack = finish_using(off_hand);
                             player
                                 .inventory
-                                .set_stack_in_hand(Hand::Left, finish_using(off_hand));
+                                .set_stack_in_hand(Hand::Left, stack.clone());
+                            player.sync_hand_slot(PlayerInventory::OFF_HAND_SLOT, stack);
                             handled = true;
                         }
                     }
@@ -5405,9 +5410,15 @@ impl EntityBase for LivingEntity {
                             .unwrap_or_else(std::sync::PoisonError::into_inner);
                         let hand_to_modify = active_hand.unwrap_or(Hand::Right);
                         let item_stack = self.get_stack_in_hand(caller, hand_to_modify);
+                        let stack = finish_using(item_stack);
                         player
                             .inventory
-                            .set_stack_in_hand(hand_to_modify, finish_using(item_stack));
+                            .set_stack_in_hand(hand_to_modify, stack.clone());
+                        let slot_index = match hand_to_modify {
+                            Hand::Right => player.inventory.get_selected_slot() as usize,
+                            Hand::Left => PlayerInventory::OFF_HAND_SLOT,
+                        };
+                        player.sync_hand_slot(slot_index, stack);
                     }
 
                     if let Some(cooldown) = item.get_use_cooldown() {

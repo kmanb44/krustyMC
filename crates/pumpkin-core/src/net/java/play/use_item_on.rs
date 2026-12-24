@@ -54,7 +54,7 @@ impl JavaClient {
                 server;
                 event;
                 'cancelled: {
-                    player.sync_block_state(&world, position);
+                    resend_use_item_on(player, &world, position, face);
                     return Ok(());
                 }
             }}
@@ -90,7 +90,7 @@ impl JavaClient {
             server;
             event;
             'cancelled: {
-                player.sync_block_state(&world, position);
+                resend_use_item_on(player, &world, position, face);
                 return Ok(());
             }
         }}
@@ -288,6 +288,7 @@ impl JavaClient {
         face: BlockDirection,
         held_stack: &ItemStack,
     ) -> Result<bool, BlockPlacingError> {
+        let placement_world = player.world();
         match server.block_registry.place_block(
             player,
             block,
@@ -304,7 +305,10 @@ impl JavaClient {
                 ));
                 Ok(true)
             }
-            Ok(None) => Ok(false),
+            Ok(None) => {
+                resend_use_item_on(player, &placement_world, location, face);
+                Ok(false)
+            }
             Err(crate::block::registry::BlockPlacingError::InvalidGamemode) => {
                 Err(BlockPlacingError::InvalidGamemode)
             }
@@ -313,6 +317,18 @@ impl JavaClient {
             }
         }
     }
+}
+
+/// Upstream #5095: resends the clicked block and the one next to it, like the end of
+/// `handleUseItemOn`, so a refused placement leaves no ghost block.
+fn resend_use_item_on(
+    player: &Player,
+    world: &Arc<World>,
+    position: BlockPos,
+    face: BlockDirection,
+) {
+    player.sync_block_state(world, position);
+    player.sync_block_state(world, position.offset(face.to_offset()));
 }
 
 fn trigger_item_used_on_block_advancement(

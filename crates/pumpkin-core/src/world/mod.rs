@@ -10264,9 +10264,20 @@ impl World {
         .map_err(|err| format!("Dimension save task failed: {err}"))?
     }
 
+    /// Upstream #4332: writes the live entities to disk, as vanilla's autosave does, so they
+    /// survive a crash and not only a clean stop.
+    pub async fn autosave_entities(&self) {
+        let _save_guard = self.dimension_data_save_lock.lock().await;
+        if let Err(error) = self.snapshot_entities(true, &[]).await {
+            error!("Failed to autosave entities: {error}");
+        }
+        self.level.save_loaded_entity_chunks().await;
+    }
+
     pub async fn save(&self) -> Result<(), String> {
         self.save_forced_chunks().await;
         let result = self.save_dimension_data(true).await;
+        self.level.save_loaded_entity_chunks().await;
 
         let chunks: Vec<Vector2<i32>> = self
             .block_entities
