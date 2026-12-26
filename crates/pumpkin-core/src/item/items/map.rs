@@ -1,6 +1,7 @@
 use crate::entity::player::Player;
 use crate::item::ItemBehaviour;
 use crate::item::ItemMetadata;
+use crate::world::map::MapData;
 use pumpkin_data::data_component::DataComponent;
 use pumpkin_data::data_component_impl::DataComponentImpl;
 use pumpkin_data::data_component_impl::MapIdImpl;
@@ -54,8 +55,8 @@ impl ItemBehaviour for MapItem {
         let _ = server.map_manager.create_map(
             map_id,
             player.world().dimension.clone(),
-            pos.x.floor() as i32,
-            pos.z.floor() as i32,
+            MapData::grid_center(pos.x.floor() as i32, 0),
+            MapData::grid_center(pos.z.floor() as i32, 0),
             0, // Default scale
         );
         let _ = server.plugin_manager.fire_blocking(

@@ -358,6 +358,7 @@ use pumpkin_world::biome;
 use pumpkin_world::cylindrical_chunk_iterator::Cylindrical;
 
 use crate::block;
+use crate::block::blocks::bed::BedBlock;
 use crate::block::blocks::straw_bed::StrawBedBlock;
 use crate::command::context::command_source::CommandSource;
 use crate::command::node::dispatcher::CommandDispatcher;
@@ -673,6 +674,8 @@ pub struct Player {
     pub sleeping_since: AtomicCell<Option<u8>>,
     /// Head position of the bed the player is currently sleeping in.
     pub sleeping_bed_pos: AtomicCell<Option<BlockPos>>,
+    /// Set while plugins hear that the player leaves the bed.
+    firing_bed_leave_event: AtomicBool,
     /// Whether the player is ignored when calculating the percentage of sleeping players needed to skip the night.
     pub sleeping_ignored: AtomicBool,
     /// Manages the player's breath level
@@ -1091,6 +1094,7 @@ impl Player {
             last_death_location: std::sync::Mutex::new(None),
             sleeping_since: AtomicCell::new(None),
             sleeping_bed_pos: AtomicCell::new(None),
+            firing_bed_leave_event: AtomicBool::new(false),
             sleeping_ignored: AtomicBool::new(false),
             // We want this to be an impossible watched section so that `chunker::update_position`
             // will mark chunks as watched for a new join rather than a respawn.
@@ -2800,6 +2804,15 @@ impl Player {
             statistics::CustomStatistic::TimeSinceRest as i32,
             0,
         );
+
+        let world = self.world();
+        if !world.can_sleep_through_nights() {
+            self.send_system_message_raw(
+                &TextComponent::translate(translation::java::SLEEP_NOT_POSSIBLE, []),
+                true,
+            );
+        }
+        world.update_sleeping_player_list();
     }
 
     pub fn get_off_ground_speed(&self) -> f64 {
@@ -2933,53 +2946,110 @@ impl Player {
         self.get_entity().set_pose(actual_pose);
     }
 
+    /// Leaves the bed the normal way, like the button in it.
     pub fn wake_up(&self) {
-        let world = self.world();
-        let Some(bed_pos) = self.sleeping_bed_pos.load() else {
+        if self.is_sleeping() {
+            self.stop_sleep_in_bed(false, true);
+        } else {
             self.living_entity.entity.set_pose(EntityPose::Standing);
             self.sleeping_since.store(None);
+        }
+    }
+
+    /// Vanilla `ServerPlayer.stopSleepInBed` (upstream #5027). A forced wake-up resets the sleep
+    /// timer instead of starting the wake-up countdown.
+    pub fn stop_sleep_in_bed(&self, forced: bool, update_level_list: bool) {
+        let world = self.world();
+        let Some(bed_pos) = self.sleeping_bed_pos.load() else {
             return;
         };
 
-        if let Some(server) = world.server.upgrade()
-            && let Some(player_arc) = world.get_player_by_uuid(self.gameprofile.id)
-        {
-            let event = crate::plugin::api::events::player::player_bed::PlayerBedLeaveEvent::new(
-                player_arc, bed_pos,
-            );
-            server.plugin_manager.fire_blocking(&server, event);
+        let position_before_event = self.position();
+        // A handler that teleports the player wakes them too; that must not fire it again.
+        if !self.firing_bed_leave_event.swap(true, Ordering::Relaxed) {
+            if let Some(server) = world.server.upgrade()
+                && let Some(player_arc) = world.get_player_by_uuid(self.gameprofile.id)
+            {
+                let event =
+                    crate::plugin::api::events::player::player_bed::PlayerBedLeaveEvent::new(
+                        player_arc, bed_pos,
+                    );
+                server.plugin_manager.fire_blocking(&server, event);
+            }
+            self.firing_bed_leave_event.store(false, Ordering::Relaxed);
+            if self.sleeping_bed_pos.load() != Some(bed_pos) {
+                return;
+            }
         }
+        let moved_by_handler = self.position() != position_before_event;
 
-        let (bed, bed_state) = world.get_block_and_state_id(&bed_pos);
-        if bed == &Block::STRAW_BED {
-            StrawBedBlock::destroy_after_use(&world, bed_pos);
-        } else if bed.has_tag(&tag::Block::MINECRAFT_BEDS) {
-            crate::block::blocks::bed::BedBlock::set_occupied(
-                false, &world, bed, &bed_pos, bed_state,
-            );
+        let entity = self.get_entity();
+        world.broadcast_to_chunk(
+            entity.chunk_pos.load(),
+            &CEntityAnimation::new(self.entity_id().into(), Animation::LeaveBed),
+        );
+
+        if let Some(bed_state) = world.get_block_state_id_if_loaded(&bed_pos) {
+            let bed = Block::from_state_id(bed_state);
+            if bed == &Block::STRAW_BED || bed.has_tag(&tag::Block::MINECRAFT_BEDS) {
+                if bed == &Block::STRAW_BED {
+                    StrawBedBlock::destroy_after_use(&world, bed_pos);
+                } else {
+                    BedBlock::set_occupied(false, &world, bed, &bed_pos, bed_state);
+                }
+                if !moved_by_handler {
+                    BedBlock::stand_up(entity, &world, &bed_pos, bed_state);
+                }
+            }
         }
-
-        self.living_entity.entity.set_pose(EntityPose::Standing);
-        self.living_entity.entity.set_pos(self.position());
-        self.living_entity.entity.set_synced_data(
+        entity.set_pose(EntityPose::Standing);
+        entity.set_pos(self.position());
+        entity.set_synced_data(
             pumpkin_data::tracked_data::player::SLEEPING_POS_ID,
             None::<BlockPos>,
         );
+        self.sleeping_bed_pos.store(None);
+        self.sleeping_since
+            .store(Some(if forced { 0 } else { Self::FULL_SLEEP_TICKS }));
 
         self.set_stat(
             statistics::StatisticCategory::Custom,
             statistics::CustomStatistic::TimeSinceRest as i32,
             0,
         );
+        if update_level_list {
+            world.update_sleeping_player_list();
+        }
 
-        let chunk_pos = self.living_entity.entity.chunk_pos.load();
-        world.broadcast_to_chunk(
-            chunk_pos,
-            &CEntityAnimation::new(self.entity_id().into(), Animation::LeaveBed),
+        world.send_to_tracking_players(
+            entity,
+            &CEntityPositionSync::new(
+                entity.entity_id.into(),
+                entity.pos.load(),
+                Vector3::default(),
+                entity.yaw.load(),
+                entity.pitch.load(),
+                entity.head_yaw.load(),
+                entity.on_ground.load(Ordering::SeqCst),
+            ),
         );
+        // Paper: `connection.teleport` with the cause EXIT_BED.
+        self.request_teleport(self.position(), entity.yaw.load(), entity.pitch.load());
+    }
 
-        self.sleeping_since.store(Some(Self::FULL_SLEEP_TICKS));
-        self.sleeping_bed_pos.store(None);
+    /// Vanilla `Player.tick` and `LivingEntity.checkBedExists`: may the player stay asleep?
+    fn can_stay_in_bed(&self, bed_pos: &BlockPos) -> bool {
+        let world = self.world();
+        let (bed, state) = world.get_block_and_state(bed_pos);
+        self.can_interact_with_level()
+            && (bed == &Block::STRAW_BED || bed.has_tag(&tag::Block::MINECRAFT_BEDS))
+            && BedBlock::get_sleep_height(state).is_some()
+    }
+
+    /// Vanilla `Player.isSleepingLongEnough`.
+    #[must_use]
+    pub fn is_sleeping_long_enough(&self) -> bool {
+        self.is_sleeping() && self.get_sleep_timer() >= Self::FULL_SLEEP_TICKS
     }
 
     #[must_use]
@@ -3853,6 +3923,14 @@ impl Player {
                     .store(Some(sleeping_since.saturating_add(1)));
             } else {
                 self.sleeping_since.store(None);
+            }
+        }
+        if let Some(bed_pos) = self.sleeping_bed_pos.load() {
+            let world = self.world();
+            if !self.can_stay_in_bed(&bed_pos) {
+                self.stop_sleep_in_bed(true, true);
+            } else if !world.dimension.bed_rule.can_sleep(world.is_dark_outside()) {
+                self.stop_sleep_in_bed(false, true);
             }
         }
 
@@ -5521,6 +5599,7 @@ impl Player {
                 let pitch = event.pitch;
                 let new_world = event.new_world;
 
+                self.stop_sleep_in_bed(true, true);
                 self.reset_mining();
                 self.set_client_loaded(false);
                 let Some(player) = current_world.remove_player(self, false).await else {
@@ -5535,6 +5614,7 @@ impl Player {
 
                 self.change_world_chunks(&current_world.level, &new_world);
                 self.living_entity.entity.set_world(new_world.clone());
+                new_world.update_sleeping_player_list();
 
                 if new_world.dimension == pumpkin_data::dimension::Dimension::THE_NETHER {
                     self.trigger_advancement(crate::entity::player::advancement::trigger::AdvancementTrigger::EnterDimension {
@@ -6815,6 +6895,7 @@ impl Player {
                 player_game_type: gamemode.into(),
             },
         );
+        self.world().update_sleeping_player_list();
 
         true
     }
@@ -7414,7 +7495,9 @@ impl Player {
                             direction: icon_direction,
                             display_name: None,
                         };
-                        map_data.send_to(map_id, self, vec![holder]);
+                        // Vanilla shows the holder only in the map's own dimension.
+                        let holder = map_data.is_of(&self.world().dimension).then_some(holder);
+                        map_data.send_to(map_id, self, holder.into_iter().collect());
                     }
                 }
             }
@@ -9518,7 +9601,8 @@ impl EntityBase for Player {
         world: Arc<World>,
     ) {
         if Arc::ptr_eq(&world, &self.world()) {
-            // Same world
+            // Same world. Vanilla `ServerPlayer.teleportTo` wakes the player first.
+            self.stop_sleep_in_bed(true, true);
             let yaw = yaw.unwrap_or_else(|| self.living_entity.entity.yaw.load());
             let pitch = pitch.unwrap_or_else(|| self.living_entity.entity.pitch.load());
             self.request_teleport(position, yaw, pitch);

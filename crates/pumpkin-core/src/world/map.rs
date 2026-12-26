@@ -160,6 +160,19 @@ impl MapData {
         }
     }
 
+    /// By name: added worlds share the id of the dimension they copy.
+    #[must_use]
+    pub fn is_of(&self, dimension: &Dimension) -> bool {
+        self.dimension.minecraft_name == dimension.minecraft_name
+    }
+
+    /// Vanilla `MapItemSavedData.createFresh`: maps of one scale lie side by side on a grid.
+    #[must_use]
+    pub const fn grid_center(coordinate: i32, scale: i8) -> i32 {
+        let size = 128 << scale;
+        (coordinate + 64).div_euclid(size) * size + size / 2 - 64
+    }
+
     #[must_use]
     pub fn to_nbt(&self) -> NbtCompound {
         let mut nbt = NbtCompound::new();
@@ -271,6 +284,9 @@ impl MapData {
 
     pub fn update(&mut self, player: &Player) {
         let world = player.world();
+        if !self.is_of(&world.dimension) {
+            return;
+        }
         let scale = 1 << self.scale;
         let center_x = self.center_x;
         let center_z = self.center_z;
@@ -298,6 +314,14 @@ impl MapData {
             for img_z in range_z.clone() {
                 let world_x = (img_x as i32 - 64) * scale + center_x;
                 let world_z = (img_z as i32 - 64) * scale + center_z;
+
+                if !world
+                    .level
+                    .is_chunk_loaded(&Vector2::new(world_x >> 4, world_z >> 4))
+                {
+                    prev_y = -1;
+                    continue;
+                }
 
                 let top_y = world.get_top_block(Vector2::new(world_x, world_z));
                 let block = world.get_block(&BlockPos::new(world_x, top_y, world_z));
@@ -360,8 +384,8 @@ pub fn resolve_map_post_processing(
             let _ = server.map_manager.create_map(
                 new_id,
                 orig.dimension.clone(),
-                orig.center_x,
-                orig.center_z,
+                MapData::grid_center(orig.center_x, new_scale),
+                MapData::grid_center(orig.center_z, new_scale),
                 new_scale,
             );
         }
@@ -390,6 +414,53 @@ pub fn resolve_map_post_processing(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn maps_lie_on_a_grid() {
+        assert_eq!(MapData::grid_center(0, 0), 0);
+        assert_eq!(MapData::grid_center(63, 0), 0);
+        assert_eq!(MapData::grid_center(64, 0), 128);
+        assert_eq!(MapData::grid_center(-65, 0), -128);
+        assert_eq!(MapData::grid_center(0, 1), 64);
+        assert_eq!(MapData::grid_center(-100, 4), -1088);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_map_draws_only_loaded_chunks_of_its_own_dimension()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use crate::entity::ai::test_support;
+        use pumpkin_world::chunk::ChunkData;
+
+        let folder = tempfile::tempdir()?;
+        let server = test_support::server(&folder).await?;
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        world
+            .level
+            .loaded_chunks
+            .insert(Vector2::new(0, 0), ChunkData::empty_sync(0, 0));
+        let (player, _peer) = test_support::java_sound_recipient(&server, &world, "Mapper")?;
+
+        let added = Dimension {
+            minecraft_name: "minecraft:spawn",
+            ..Dimension::OVERWORLD
+        };
+        for other in [Dimension::THE_NETHER, added] {
+            let mut map = MapData::new(other, 0, 0, 0);
+            map.colors.fill(99);
+            map.update(&player);
+            assert!(map.colors.iter().all(|&color| color == 99));
+        }
+
+        let mut map = MapData::new(Dimension::OVERWORLD, 0, 0, 0);
+        map.colors.fill(99);
+        map.update(&player);
+        // Pixel (64, 64) is block 0, 0: only chunk 0, 0 is loaded.
+        assert_ne!(map.colors[64 * 128 + 64], 99);
+        assert_eq!(map.colors[64 * 128 + 63], 99);
+        assert_eq!(map.colors[64 * 128 + 80], 99);
+        world.level.shutdown().await;
+        Ok(())
+    }
 
     #[test]
     fn map_nbt_round_trip() {

@@ -93,6 +93,14 @@ fn frame_packet(packet_id: i32, payload: &[u8]) -> Option<Bytes> {
     Some(framed.into())
 }
 
+/// Why an outgoing packet is not on the wire queue.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum NotQueued {
+    Dropped,
+    /// A plugin sends it itself (`PacketSentEvent::taken_over`).
+    TakenOver,
+}
+
 #[repr(C)]
 pub struct JavaClient {
     pub id: u64,
@@ -481,24 +489,29 @@ impl JavaClient {
         self.try_enqueue_packet_data(packet_data);
     }
 
-    /// Outbound choke point of all enqueue/send paths. `None` when the packet must be dropped.
+    /// Outbound choke point of all enqueue/send paths. `Err` when the packet must not be queued.
     /// The returned extra packets must be queued right after the packet itself.
     fn reserve_pending_bytes(
         &self,
         packet_data: Bytes,
         observe: bool,
-    ) -> Option<(Bytes, usize, Vec<Bytes>)> {
+    ) -> Result<(Bytes, usize, Vec<Bytes>), NotQueued> {
         if self.close_token.is_cancelled() {
-            return None;
+            return Err(NotQueued::Dropped);
         }
         let (packet_data, extras) = self.translate_outgoing(packet_data, observe);
-        let Some(packet_data) = packet_data else {
-            // Extra packets still go out when the packet itself was cancelled.
-            self.queue_extra_packets(extras);
-            return None;
+        let packet_data = match packet_data {
+            Ok(packet_data) => packet_data,
+            Err(reason) => {
+                // Extra packets still go out when the packet itself was cancelled.
+                self.queue_extra_packets(extras);
+                return Err(reason);
+            }
         };
-        let packet_len = self.reserve_bytes(packet_data.len())?;
-        Some((packet_data, packet_len, extras))
+        let packet_len = self
+            .reserve_bytes(packet_data.len())
+            .ok_or(NotQueued::Dropped)?;
+        Ok((packet_data, packet_len, extras))
     }
 
     /// Adds `packet_len` to the pending bytes. `None` (and the connection closed) on overflow.
@@ -541,27 +554,31 @@ impl JavaClient {
     /// (cancellable) for packets in the play state when `observe` is set, so packet-level
     /// plugins (anti-cheats, protocol libraries) see every outbound packet. `observe` is
     /// `false` for packets a plugin injected itself, to avoid echoing them back.
-    fn translate_outgoing(&self, packet_data: Bytes, observe: bool) -> (Option<Bytes>, Vec<Bytes>) {
+    fn translate_outgoing(
+        &self,
+        packet_data: Bytes,
+        observe: bool,
+    ) -> (Result<Bytes, NotQueued>, Vec<Bytes>) {
         let current_version = self.version.load() == CURRENT_MC_VERSION;
         if current_version
             && (!observe || !matches!(self.connection_state.load(), ConnectionState::Play))
         {
-            return (Some(packet_data), Vec::new());
+            return (Ok(packet_data), Vec::new());
         }
         let player = self.player.load_full();
         let Some(player) = player.as_ref() else {
-            return (Some(packet_data), Vec::new());
+            return (Ok(packet_data), Vec::new());
         };
         let Some(server) = player.world().server.upgrade() else {
-            return (Some(packet_data), Vec::new());
+            return (Ok(packet_data), Vec::new());
         };
         if !server.plugin_manager.has_handlers::<PacketSentEvent>() {
-            return (Some(packet_data), Vec::new());
+            return (Ok(packet_data), Vec::new());
         }
 
         let mut reader = &packet_data[..];
         let Ok(packet_id) = reader.get_var_int() else {
-            return (Some(packet_data), Vec::new());
+            return (Ok(packet_data), Vec::new());
         };
         let payload = packet_data.slice(packet_data.len() - reader.len()..);
         let mut event = PacketSentEvent::new_raw(player.clone(), packet_id.0, payload);
@@ -573,12 +590,20 @@ impl JavaClient {
             .filter_map(|(id, payload)| frame_packet(*id, payload))
             .collect();
         if event.cancelled {
-            return (None, extras);
+            let reason = if event.taken_over {
+                NotQueued::TakenOver
+            } else {
+                NotQueued::Dropped
+            };
+            return (Err(reason), extras);
         }
         if current_version {
-            return (Some(packet_data), extras);
+            return (Ok(packet_data), extras);
         }
-        (frame_packet(event.packet_id, &event.payload), extras)
+        (
+            frame_packet(event.packet_id, &event.payload).ok_or(NotQueued::Dropped),
+            extras,
+        )
     }
 
     /// The stonecutter recipes, and what smithing tables, furnaces and the like take.
@@ -609,9 +634,10 @@ impl JavaClient {
 
     /// `false` when the packet was dropped instead (cancelled, closed, buffer full).
     pub fn try_enqueue_packet_data(&self, packet_data: Bytes) -> bool {
-        let Some((packet_data, packet_len, extras)) = self.reserve_pending_bytes(packet_data, true)
-        else {
-            return false;
+        let (packet_data, packet_len, extras) = match self.reserve_pending_bytes(packet_data, true)
+        {
+            Ok(reserved) => reserved,
+            Err(reason) => return reason == NotQueued::TakenOver,
         };
         let queued = self.queue_outgoing(OutgoingPacket::normal(packet_data), packet_len);
         if queued {
@@ -623,8 +649,7 @@ impl JavaClient {
     /// Like [`Self::try_enqueue_packet_data`] but does not fire `PacketSentEvent` for
     /// current-version clients. For packets that a plugin already observed itself.
     pub fn try_enqueue_packet_data_unobserved(&self, packet_data: Bytes) -> bool {
-        let Some((packet_data, packet_len, extras)) =
-            self.reserve_pending_bytes(packet_data, false)
+        let Ok((packet_data, packet_len, extras)) = self.reserve_pending_bytes(packet_data, false)
         else {
             return false;
         };
@@ -728,7 +753,7 @@ impl JavaClient {
     pub fn try_kick(&self, reason: &TextComponent) {
         if let Some(data) = self
             .serialize_disconnect(reason)
-            .and_then(|data| self.translate_outgoing(data, false).0)
+            .and_then(|data| self.translate_outgoing(data, false).0.ok())
         {
             let packet_len = data.len();
             let _ = self.pending_bytes.fetch_add(packet_len, Ordering::AcqRel);
@@ -788,8 +813,9 @@ impl JavaClient {
         packet: Bytes,
         make: fn(Bytes, oneshot::Sender<()>) -> OutgoingPacket,
     ) -> bool {
-        let Some((packet, packet_len, extras)) = self.reserve_pending_bytes(packet, true) else {
-            return false;
+        let (packet, packet_len, extras) = match self.reserve_pending_bytes(packet, true) {
+            Ok(reserved) => reserved,
+            Err(reason) => return reason == NotQueued::TakenOver,
         };
 
         let (completion_tx, completion_rx) = oneshot::channel();

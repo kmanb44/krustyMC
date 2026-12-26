@@ -722,6 +722,66 @@ impl Default for ChunkSender {
 mod tests {
     use super::*;
 
+    /// Packet plugins cancel the event and send the packet themselves. The batch must still
+    /// count, or the client gets one chunk and then nothing.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn chunks_a_plugin_delivers_count_as_sent() -> Result<(), Box<dyn std::error::Error>> {
+        use crate::entity::ai::test_support;
+        use crate::plugin::{
+            BoxFuture, EventRwHandler, api::events::EventPriority, server::packet::PacketSentEvent,
+        };
+        use crate::server::Server;
+        use pumpkin_data::dimension::Dimension;
+
+        struct Interceptor {
+            deliver: bool,
+        }
+        impl EventRwHandler<PacketSentEvent> for Interceptor {
+            fn handle<'a>(
+                &'a self,
+                _server: &'a Arc<Server>,
+                event: &'a mut PacketSentEvent,
+            ) -> BoxFuture<'a, ()> {
+                event.cancelled = true;
+                event.taken_over = self.deliver;
+                Box::pin(async {})
+            }
+        }
+
+        for deliver in [true, false] {
+            let folder = tempfile::tempdir()?;
+            let server = test_support::server(&folder).await?;
+            let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+            let (player, _peer) = test_support::java_sound_recipient(&server, &world, "Viewer")?;
+            server.plugin_manager.register_blocking(
+                Arc::new(Interceptor { deliver }),
+                EventPriority::Normal,
+                None,
+            );
+            let position = Vector2::new(0, 0);
+            let chunk = ChunkData::empty_sync(0, 0);
+            let batch = PreparedBatch {
+                chunks: vec![PreparedChunk {
+                    position,
+                    chunk: chunk.clone(),
+                }],
+                epoch_snapshot: 0,
+                target_version: CURRENT_MC_VERSION,
+                loaded_chunks: Arc::default(),
+                biome_zoom_seed: 0,
+                has_skylight: true,
+            };
+            let encoded = ChunkSender::encode_batch(&batch, &mut FxHashMap::default());
+            let mut sender = ChunkSender::new();
+            sender.enqueue_chunk(position);
+            sender.commit_batch(&batch, &encoded, &player.client, 0);
+            assert_eq!(sender.is_chunk_sent(&position), deliver);
+            assert_eq!(sender.in_flight_batches, u16::from(deliver));
+            server.shutdown().await;
+        }
+        Ok(())
+    }
+
     #[test]
     fn bedrock_batch_moves_pending_chunks_to_sent() {
         let position = Vector2::new(3, -2);

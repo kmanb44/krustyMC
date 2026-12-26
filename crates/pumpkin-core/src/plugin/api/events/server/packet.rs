@@ -33,6 +33,9 @@ pub struct PacketSentEvent {
     pub payload: Bytes,
     pub packet: Arc<dyn std::any::Any + Send + Sync>,
     pub extra_packets: Vec<(i32, Bytes)>,
+    /// With `cancelled`: the plugin delivers the packet itself, so it counts as sent. Otherwise
+    /// the chunk sender waits forever for chunks the client already has.
+    pub taken_over: bool,
 }
 
 impl PacketSentEvent {
@@ -48,6 +51,7 @@ impl PacketSentEvent {
             payload,
             packet,
             extra_packets: Vec::new(),
+            taken_over: false,
             cancelled: false,
         }
     }
