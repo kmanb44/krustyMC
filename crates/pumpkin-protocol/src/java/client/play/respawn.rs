@@ -79,8 +79,7 @@ impl ClientPacket for CRespawn {
                         &self.player_spawn_info.dimension,
                     ),
                 );
-                let dim_bytes = pumpkin_nbt::Nbt::new(String::new(), dim_type_compound).write();
-                write.write_all(&dim_bytes)?;
+                pumpkin_nbt::Nbt::from(dim_type_compound).write_to_writer(&mut write)?;
             } else {
                 write.write_string(crate::java::client::play::player_spawn_data::type_name(
                     &self.player_spawn_info.dimension,

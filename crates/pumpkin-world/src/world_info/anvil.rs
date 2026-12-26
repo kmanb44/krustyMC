@@ -287,6 +287,9 @@ fn level_data_from_nbt(data: &NbtCompound, seed: i64) -> LevelData {
     if let Some(map_id) = data.get_int("map_id") {
         level_data.map_id = map_id;
     }
+    if let Some(time) = data.get_long("Time") {
+        level_data.time = time;
+    }
     if let Some(day_time) = data
         .get_compound("world_clocks")
         .and_then(|c| c.get_compound("minecraft:overworld"))
@@ -359,8 +362,36 @@ fn level_data_to_nbt(info: &LevelData, data: &mut NbtCompound) {
     data.put_float("SpawnPitch", info.spawn_pitch);
     data.put_compound("Version", world_version_to_nbt(&info.world_version));
     data.put_int("version", info.level_version);
+    data.put_long("Time", info.time);
     data.put_int("map_id", info.map_id);
     put_world_gen_settings_seed(data, info.world_gen_settings.seed);
+}
+
+pub(super) fn replace_compound(
+    path: &Path,
+    root: NbtCompound,
+    backup: Option<&Path>,
+) -> Result<(), WorldInfoError> {
+    let temp = path.with_extension(format!("{}.tmp", uuid::Uuid::new_v4()));
+    let file = File::create_new(&temp)?;
+    let result = (|| {
+        let mut writer = std::io::BufWriter::new(file);
+        write_gzip_compound_tag(root, &mut writer)
+            .map_err(|e| WorldInfoError::SerializationError(e.to_string()))?;
+        std::io::Write::flush(&mut writer)?;
+        drop(writer);
+        if let Some(backup) = backup
+            && path.try_exists()?
+        {
+            fs::copy(path, backup)?;
+        }
+        fs::rename(&temp, path)?;
+        Ok(())
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(temp);
+    }
+    result
 }
 
 fn stamp_current_version(level_data: &mut LevelData) {
@@ -1018,6 +1049,7 @@ mod test {
         original.border_size = 2048.0;
         original.border_center_x = 8.0;
         original.day_time = 12_345;
+        original.time = 987_654;
         original.map_id = 3;
         original
             .enabled_features
@@ -1048,6 +1080,7 @@ mod test {
         assert_eq!(data.get_double("BorderSize"), Some(2048.0));
         assert_eq!(data.get_double("BorderCenterX"), Some(8.0));
         assert_eq!(data.get_int("map_id"), Some(3));
+        assert_eq!(data.get_long("Time"), Some(987_654));
         assert!(data.get_long("LastPlayed").is_some_and(|played| played > 0));
 
         let version = data.get_compound("Version").unwrap();
@@ -1108,6 +1141,7 @@ mod test {
             spawn_dimension: "minecraft:overworld".to_string(),
             data_version: 4189,
             day_time: 1727,
+            time: 1727,
             difficulty: Difficulty::Normal,
             difficulty_locked: false,
             game_rules: GameRuleRegistry {

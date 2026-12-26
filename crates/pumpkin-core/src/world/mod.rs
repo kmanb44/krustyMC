@@ -9015,6 +9015,32 @@ impl World {
             .collect()
     }
 
+    fn broadcast_block_entity_update(
+        &self,
+        chunk_pos: Vector2<i32>,
+        block_pos: BlockPos,
+        block_entity: &dyn BlockEntity,
+    ) {
+        let Some(nbt) = block_entity.update_packet_nbt() else {
+            return;
+        };
+        match pumpkin_nbt::Nbt::from(nbt).try_write_unnamed() {
+            Ok(bytes) => {
+                self.broadcast_to_chunk(
+                    chunk_pos,
+                    &CBlockEntityData::new(
+                        block_pos,
+                        VarInt(block_entity.get_id() as i32),
+                        bytes.as_ref().into(),
+                    ),
+                );
+            }
+            Err(error) => {
+                error!("Failed to serialize block entity update at {block_pos:?}: {error}");
+            }
+        }
+    }
+
     fn pending_block_entity_nbt(
         block_entity: &dyn BlockEntity,
         block_pos: BlockPos,
@@ -9058,17 +9084,7 @@ impl World {
             block_entity_nbt.as_ref(),
         );
 
-        if let Some(nbt) = block_entity.update_packet_nbt() {
-            let bytes = pumpkin_nbt::Nbt::from(nbt).write_unnamed();
-            self.broadcast_to_chunk(
-                chunk_pos,
-                &CBlockEntityData::new(
-                    block_entity.get_position(),
-                    VarInt(block_entity.get_id() as i32),
-                    bytes.as_ref().into(),
-                ),
-            );
-        }
+        self.broadcast_block_entity_update(chunk_pos, block_pos, block_entity.as_ref());
 
         let state = self.get_block_state(&block_pos);
         if let Some(data) = bedrock_chest_block_actor(state.id, block_pos)
@@ -9204,17 +9220,7 @@ impl World {
         let chunk_pos = block_pos.chunk_position();
         let block_entity_nbt = block_entity.chunk_data_nbt();
 
-        if let Some(nbt) = block_entity.update_packet_nbt() {
-            let bytes = pumpkin_nbt::Nbt::from(nbt).write_unnamed();
-            self.broadcast_to_chunk(
-                chunk_pos,
-                &CBlockEntityData::new(
-                    block_entity.get_position(),
-                    VarInt(block_entity.get_id() as i32),
-                    bytes.as_ref().into(),
-                ),
-            );
-        }
+        self.broadcast_block_entity_update(chunk_pos, block_pos, block_entity.as_ref());
 
         if let Some(full_nbt) = Self::pending_block_entity_nbt(
             block_entity.as_ref(),
@@ -9872,27 +9878,37 @@ impl World {
             server.map_manager.save_changed();
         }
 
-        {
+        let custom_result = {
             let custom_data = self
                 .custom_data
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            if !custom_data.is_empty() {
+            if custom_data.is_empty() {
+                Ok(())
+            } else {
                 let custom_data_path = self
                     .level
                     .level_folder
                     .root_folder
                     .join("pumpkin_custom_data.nbt");
-                let nbt = pumpkin_nbt::Nbt::from(custom_data.clone());
-                let _ = std::fs::write(custom_data_path, nbt.write());
+                pumpkin_nbt::Nbt::from(custom_data.clone())
+                    .try_write()
+                    .map_err(|e| format!("Failed to serialize world custom data: {e}"))
+                    .and_then(|bytes| {
+                        std::fs::write(custom_data_path, bytes)
+                            .map_err(|e| format!("Failed to save world custom data: {e}"))
+                    })
             }
-        }
+        };
 
         self.level
             .should_save
             .store(true, std::sync::atomic::Ordering::Relaxed);
         self.level.level_channel.notify();
 
+        if let Err(err) = custom_result {
+            error!("{err}");
+        }
         let save_event = crate::plugin::api::events::world::world_save::WorldSaveEvent::new(
             format!("{:?}", self.dimension),
         );
