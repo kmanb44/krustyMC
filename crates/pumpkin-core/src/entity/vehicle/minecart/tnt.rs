@@ -137,15 +137,19 @@ impl TntMinecart {
             horizontal_speed_squared,
             rand::rng().random::<f64>(),
         );
+        let Some((power, fire)) = world.prime_explosion(entity, power, false) else {
+            self.fuse.store(-1, Ordering::Relaxed);
+            return;
+        };
         let pos = entity.pos.load();
         let primed = self.is_primed();
-        entity.remove();
         let mut explosion = Explosion::new(
             power,
             pos,
             world.get_block_interaction(ExplosionInteraction::Tnt),
         )
-        .with_source(minecart);
+        .with_source(minecart)
+        .with_fire(fire);
         if cause.is_some() {
             explosion = explosion.with_indirect_source(cause);
         }
@@ -153,6 +157,7 @@ impl TntMinecart {
             explosion = explosion.preserving_rails();
         }
         world.run_explosion(&explosion);
+        entity.remove();
     }
 
     pub(super) fn set_fuse(&self, fuse: i32) {

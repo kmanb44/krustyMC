@@ -8,6 +8,9 @@ pub struct EntityUnleashEvent {
     pub entity_id: i32,
     /// Unleash reason.
     pub reason: String,
+
+    /// Whether the lead falls.
+    pub drop_leash: bool,
 }
 
 impl EntityUnleashEvent {
@@ -16,6 +19,7 @@ impl EntityUnleashEvent {
         Self {
             entity_id,
             reason,
+            drop_leash: false,
             cancelled: false,
         }
     }

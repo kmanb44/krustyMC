@@ -16,6 +16,12 @@ pub struct PlayerShearEntityEvent {
 
     /// Hand used (0 = main hand, 1 = off hand).
     pub hand: u8,
+
+    /// The shears.
+    pub item: pumpkin_data::item_stack::ItemStack,
+
+    /// What falls; plugins may change it.
+    pub drops: Vec<pumpkin_data::item_stack::ItemStack>,
 }
 
 impl PlayerEvent for PlayerShearEntityEvent {

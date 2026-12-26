@@ -324,7 +324,7 @@ pub trait AbstractHorse: Animal + AgeableMob {
         if self.get_random().random_range(0..HEAL_CHANCE) == 0
             && living.death_time.load(Relaxed) == 0
         {
-            living.heal(1.0);
+            living.heal_because(1.0, "REGEN");
         }
         if self.can_eat_grass() {
             self.tick_grass_eating();
@@ -471,7 +471,7 @@ pub trait AbstractHorse: Animal + AgeableMob {
         }
         let living = &self.get_mob_entity().living_entity;
         if living.health.load() < living.get_max_health() && heal > 0.0 {
-            living.heal(heal);
+            living.heal_because(heal, "EATING");
             item_used = true;
         }
         if self.is_baby() && age_up > 0 && !self.is_age_locked() {

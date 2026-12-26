@@ -12,15 +12,19 @@ pub struct EntityPickupItemEvent {
 
     /// The count of items picked up.
     pub count: u8,
+
+    /// The item entity.
+    pub item_entity_id: i32,
 }
 
 impl EntityPickupItemEvent {
     #[must_use]
-    pub const fn new(entity_id: i32, item_name: String, count: u8) -> Self {
+    pub const fn new(entity_id: i32, item_name: String, count: u8, item_entity_id: i32) -> Self {
         Self {
             entity_id,
             item_name,
             count,
+            item_entity_id,
             cancelled: false,
         }
     }

@@ -106,9 +106,9 @@ const CREATE_TOO_LARGE: CommandErrorType<1> = CommandErrorType::new(
     java::COMMANDS_TEST_ERROR_TOO_LARGE,
 );
 const TOO_MANY_TESTS: LiteralCommandErrorType =
-    LiteralCommandErrorType::new("Too many GameTests requested");
+    LiteralCommandErrorType::new("pumpkin:commands.test.too_many");
 const TEST_GRID_OUT_OF_RANGE: LiteralCommandErrorType =
-    LiteralCommandErrorType::new("GameTest grid exceeds valid coordinates");
+    LiteralCommandErrorType::new("pumpkin:commands.test.grid_out_of_bounds");
 
 struct CommandTestReporter {
     sender: CommandSender,

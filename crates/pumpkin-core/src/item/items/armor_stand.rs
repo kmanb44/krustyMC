@@ -81,19 +81,29 @@ impl ItemBehaviour for ArmorStandItem {
             entity.set_rotation(rotation, 0.0);
 
             let pos = entity.pos.load();
+            let armor_stand = Arc::new(ArmorStandEntity::new(entity));
+            crate::item::items::spawn_egg::apply_entity_variant(
+                item,
+                armor_stand.as_ref(),
+                Some(player),
+            );
+
+            if !crate::plugin::api::events::small::may_place(
+                &world,
+                player,
+                armor_stand.clone(),
+                item.item,
+                location,
+                face,
+            ) {
+                return BlockActionResult::Fail;
+            }
             world.play_sound_fine(
                 Sound::EntityArmorStandPlace,
                 SoundCategory::Blocks,
                 &pos,
                 0.75,
                 0.8,
-            );
-
-            let armor_stand = Arc::new(ArmorStandEntity::new(entity));
-            crate::item::items::spawn_egg::apply_entity_variant(
-                item,
-                armor_stand.as_ref(),
-                Some(player),
             );
 
             world.spawn_entity(armor_stand);

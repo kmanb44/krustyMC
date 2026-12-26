@@ -150,29 +150,29 @@ pub fn build_update_notification_message(release: &GitHubRelease) -> TextCompone
         .color_named(NamedColor::Gold)
         .bold()
         .add_child(
-            TextComponent::text("A new update is available: ").color_named(NamedColor::Yellow),
+            TextComponent::pumpkin(
+                "update.available",
+                [
+                    TextComponent::text(release.tag_name.clone())
+                        .color_named(NamedColor::Green)
+                        .bold(),
+                    TextComponent::text(CARGO_PKG_VERSION).color_named(NamedColor::Gray),
+                ],
+            )
+            .color_named(NamedColor::Yellow),
         )
         .add_child(
-            TextComponent::text(release.tag_name.clone())
-                .color_named(NamedColor::Green)
-                .bold(),
-        )
-        .add_child(
-            TextComponent::text(format!(" (current: {CARGO_PKG_VERSION}) "))
-                .color_named(NamedColor::Gray),
-        )
-        .add_child(
-            TextComponent::text("[Download]")
+            TextComponent::pumpkin("update.download", [])
                 .color_named(NamedColor::Aqua)
                 .bold()
                 .underlined()
                 .click_event(ClickEvent::OpenUrl {
                     url: Cow::from(release.html_url.clone()),
                 })
-                .hover_event(HoverEvent::show_text(TextComponent::text(format!(
-                    "Click to open {}",
-                    release.html_url
-                )))),
+                .hover_event(HoverEvent::show_text(TextComponent::pumpkin(
+                    "update.open",
+                    [TextComponent::text(release.html_url.clone())],
+                ))),
         )
 }
 

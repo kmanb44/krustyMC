@@ -36,6 +36,14 @@ fn melts_into(block: &Block) -> BlockStateId {
 }
 
 fn melt(world: &Arc<World>, block: &Block, position: &BlockPos) {
+    let becomes = if world.water_evaporates(position) {
+        BlockStateId::AIR
+    } else {
+        melts_into(block)
+    };
+    if !world.may_fade(position, becomes) {
+        return;
+    }
     if block == &Block::BRITTLE_ICE {
         world.break_block(
             position,

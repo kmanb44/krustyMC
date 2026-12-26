@@ -11,15 +11,24 @@ pub struct LingeringPotionSplashEvent {
     pub location: BlockPos,
     /// Potion item name.
     pub potion_item: String,
+
+    /// The cloud it leaves.
+    pub cloud_id: i32,
 }
 
 impl LingeringPotionSplashEvent {
     #[must_use]
-    pub const fn new(entity_id: i32, location: BlockPos, potion_item: String) -> Self {
+    pub const fn new(
+        entity_id: i32,
+        location: BlockPos,
+        potion_item: String,
+        cloud_id: i32,
+    ) -> Self {
         Self {
             entity_id,
             location,
             potion_item,
+            cloud_id,
             cancelled: false,
         }
     }

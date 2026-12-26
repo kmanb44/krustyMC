@@ -8,6 +8,9 @@ pub struct EntityExhaustionEvent {
     pub entity_id: i32,
     /// The amount of exhaustion added.
     pub exhaustion: f32,
+
+    /// Bukkit's name of the reason.
+    pub reason: &'static str,
 }
 
 impl EntityExhaustionEvent {
@@ -16,6 +19,7 @@ impl EntityExhaustionEvent {
         Self {
             entity_id,
             exhaustion,
+            reason: "UNKNOWN",
             cancelled: false,
         }
     }

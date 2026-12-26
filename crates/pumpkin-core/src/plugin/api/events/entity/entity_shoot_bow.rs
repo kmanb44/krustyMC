@@ -12,15 +12,19 @@ pub struct EntityShootBowEvent {
 
     /// The shot force/velocity factor.
     pub force: f32,
+
+    /// The projectile, which spawns if no plugin cancels the event.
+    pub projectile_id: i32,
 }
 
 impl EntityShootBowEvent {
     #[must_use]
-    pub const fn new(entity_id: i32, weapon_name: String, force: f32) -> Self {
+    pub const fn new(entity_id: i32, weapon_name: String, force: f32, projectile_id: i32) -> Self {
         Self {
             entity_id,
             weapon_name,
             force,
+            projectile_id,
             cancelled: false,
         }
     }

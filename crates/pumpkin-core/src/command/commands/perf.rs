@@ -5,7 +5,6 @@ use pumpkin_util::PermissionLvl;
 use pumpkin_util::permission::{Permission, PermissionDefault, PermissionRegistry};
 use pumpkin_util::text::TextComponent;
 
-use crate::command::CommandSender;
 use crate::command::argument_builder::{ArgumentBuilder, command, literal};
 use crate::command::context::command_context::CommandContext;
 use crate::command::context::command_source::CommandSource;
@@ -33,24 +32,15 @@ const NOT_RUNNING_ERROR_TYPE: CommandErrorType<0> = CommandErrorType::new(
 fn send_stopped_feedback(source: &CommandSource, result: PerfProfileResult) {
     let seconds = result.duration.as_secs_f64();
     let tps = result.ticks_per_second();
-    let feedback = if matches!(source.output, CommandSender::Player(_)) {
-        TextComponent::translate_cross(
-            translation::java::COMMANDS_PERF_STOPPED,
-            translation::java::COMMANDS_PERF_STOPPED,
-            [
-                TextComponent::text(format!("{seconds:.2}")),
-                TextComponent::text(result.ticks.to_string()),
-                TextComponent::text(format!("{tps:.2}")),
-            ],
-        )
-    } else {
-        // Non-player command sources cannot resolve translation placeholders
-        // server-side, so they receive an already-rendered message.
-        TextComponent::text(format!(
-            "Stopped performance profiling after {seconds:.2} seconds and {} ticks ({tps:.2} ticks per second)",
-            result.ticks
-        ))
-    };
+    let feedback = TextComponent::translate_cross(
+        translation::java::COMMANDS_PERF_STOPPED,
+        translation::java::COMMANDS_PERF_STOPPED,
+        [
+            TextComponent::text(format!("{seconds:.2}")),
+            TextComponent::text(result.ticks.to_string()),
+            TextComponent::text(format!("{tps:.2}")),
+        ],
+    );
     source.send_feedback(feedback, false);
 }
 

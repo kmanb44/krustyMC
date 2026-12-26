@@ -63,10 +63,18 @@ impl ItemBehaviour for WindChargeItem {
         wind_charge.entity.pos.store(position);
         wind_charge.set_velocity_from(pitch, yaw, 0.0, POWER, 1.0);
 
-        world.spawn_entity(Arc::new(WindChargeEntity::new_normal(wind_charge)));
+        let Some(consume) = super::launch(
+            player,
+            &stack,
+            Arc::new(WindChargeEntity::new_normal(wind_charge)),
+        ) else {
+            return;
+        };
 
         let item_id = stack.item.id;
-        stack.decrement_unless_creative(player.gamemode.load(), 1);
+        if consume {
+            stack.decrement_unless_creative(player.gamemode.load(), 1);
+        }
         match hand {
             pumpkin_util::Hand::Right => player.inventory.set_held_item(stack),
             pumpkin_util::Hand::Left => player

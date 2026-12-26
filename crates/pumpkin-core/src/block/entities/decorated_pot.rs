@@ -243,15 +243,17 @@ impl DecoratedPotBlockEntity {
             // Generate without the item lock, then check the slot and place under one lock so a
             // concurrently inserted item is kept. Like vanilla `LootTable.fill` with no empty
             // slot, the loot is dropped with a warning.
-            let generated = generate_loot_from_handle(
-                &handle,
-                seed,
-                &LootContextParameters {
-                    world: Some(world),
-                    // TODO vanilla `RandomizableContainer.unpackLootTable` ORIGIN is `Vec3.atCenterOf`.
-                    position: Some(this.position.to_f64()),
-                    ..Default::default()
-                },
+            let params = LootContextParameters {
+                world: Some(world),
+                // TODO vanilla `RandomizableContainer.unpackLootTable` ORIGIN is `Vec3.atCenterOf`.
+                position: Some(this.position.to_f64()),
+                ..Default::default()
+            };
+            let generated = crate::world::loot::ask_loot(
+                &loot_key,
+                crate::world::loot::LootHolder::Block(this.position),
+                &params,
+                generate_loot_from_handle(&handle, seed, &params),
             );
             let mut item = this
                 .item

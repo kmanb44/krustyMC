@@ -146,13 +146,6 @@ impl CrafterBlock {
             .is_some()
             && recipe_result.count > 0
         {
-            let state = world.get_block_state(pos);
-            let mut props = CrafterLikeProperties::from_state_id(state.id);
-
-            crafter.set_crafting_ticks_remaining(Self::MAX_CRAFTING_TICKS);
-            props.crafting = true;
-            world.set_block_state(pos, props.to_state_id(block), BlockFlags::NOTIFY_LISTENERS);
-
             let mut result_stack = recipe_result.to_item_stack();
             if let Some(server) = server.as_deref() {
                 crate::world::map::resolve_map_post_processing(&mut result_stack, server);
@@ -163,6 +156,9 @@ impl CrafterBlock {
                         *pos,
                         world.clone(),
                         result_stack.clone(),
+                        (0..CrafterBlockEntity::INVENTORY_SIZE)
+                            .map(|slot| crafter.get_stack(slot))
+                            .collect(),
                     );
                 event = server.plugin_manager.fire_blocking(&server, event);
                 if event.cancelled {
@@ -170,6 +166,17 @@ impl CrafterBlock {
                 }
                 result_stack = event.result;
             }
+            if result_stack.is_empty() {
+                world.sync_world_event(WorldEvent::SoundCrafterFail, *pos, 0);
+                return;
+            }
+
+            let state = world.get_block_state(pos);
+            let mut props = CrafterLikeProperties::from_state_id(state.id);
+
+            crafter.set_crafting_ticks_remaining(Self::MAX_CRAFTING_TICKS);
+            props.crafting = true;
+            world.set_block_state(pos, props.to_state_id(block), BlockFlags::NOTIFY_LISTENERS);
             Self::dispense_item(world, pos, crafter, &mut result_stack, props.orientation);
 
             let recipe_id = format!("minecraft:{}", result_stack.item.registry_key);

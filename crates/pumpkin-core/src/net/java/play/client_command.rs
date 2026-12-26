@@ -57,7 +57,7 @@ impl JavaClient {
                 self.send_game_rule_values(player);
             }
             _ => {
-                self.try_kick(&TextComponent::text("Invalid client status"));
+                self.kick_invalid_packet("Invalid client status");
             }
         }
     }

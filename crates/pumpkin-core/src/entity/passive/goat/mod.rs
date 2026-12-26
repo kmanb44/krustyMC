@@ -176,7 +176,7 @@ impl GoatEntity {
             f64::from(rng.random_range(-0.2f32..0.2f32)),
         );
         let item_entity_base = Entity::new(world.clone(), pos, &EntityType::ITEM);
-        if world.fire_item_spawn_event(&item_entity_base, &stack) {
+        {
             let item_entity = Arc::new(ItemEntity::new_with_velocity(
                 item_entity_base,
                 stack,
@@ -395,6 +395,9 @@ impl Mob for GoatEntity {
 
     fn mob_interact(&self, player: &Arc<Player>, item_stack: &mut ItemStack) -> bool {
         if item_stack.get_item() == &Item::BUCKET && !self.is_baby() {
+            let Some(milk) = crate::item::items::bucket::ask_milk(player, self.get_entity()) else {
+                return true;
+            };
             let sound = if self.is_screaming() {
                 Sound::EntityGoatScreamingMilk
             } else {
@@ -406,7 +409,7 @@ impl Mob for GoatEntity {
                 SoundCategory::Players,
                 &player.position(),
             );
-            fill_bucket_stack(item_stack, player, &Item::MILK_BUCKET);
+            fill_bucket_stack(item_stack, player, milk);
             return true;
         }
 

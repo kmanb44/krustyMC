@@ -112,7 +112,8 @@ trait CropBlockBase: PlantBlockBase {
         let (block, state) = world.get_block_and_state_id(pos);
         let age = self.get_age(state, block);
         let new_age = (age + self.bonemeal_age_increase()).min(self.max_age());
-        world.set_block_state(
+        world.grow_block(
+            None,
             pos,
             self.state_with_age(block, state, new_age),
             BlockFlags::NOTIFY_LISTENERS,

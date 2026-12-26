@@ -191,6 +191,9 @@ fn update_world_border_from_nbt(level_data: &mut LevelData, data: &NbtCompound) 
 
 fn update_spawn_from_nbt(level_data: &mut LevelData, data: &NbtCompound) {
     if let Some(spawn_comp) = data.get_compound("spawn") {
+        if let Some(dimension) = spawn_comp.get_string("dimension") {
+            level_data.spawn_dimension = dimension.to_string();
+        }
         if let Some(pos) = spawn_comp.get_int_array("pos")
             && pos.len() >= 3
         {
@@ -284,7 +287,12 @@ fn level_data_from_nbt(data: &NbtCompound, seed: i64) -> LevelData {
     if let Some(map_id) = data.get_int("map_id") {
         level_data.map_id = map_id;
     }
-    if let Some(day_time) = data.get_long("DayTime") {
+    if let Some(day_time) = data
+        .get_compound("world_clocks")
+        .and_then(|c| c.get_compound("minecraft:overworld"))
+        .and_then(|c| c.get_long("total_ticks"))
+        .or_else(|| data.get_long("DayTime"))
+    {
         level_data.day_time = day_time;
     }
     if let Some(clear_weather_time) = data.get_int("clearWeatherTime") {
@@ -335,7 +343,7 @@ fn level_data_to_nbt(info: &LevelData, data: &mut NbtCompound) {
 
     // 26.2 spawn
     let mut spawn_comp = NbtCompound::new();
-    spawn_comp.put_string("dimension", "minecraft:overworld".to_string());
+    spawn_comp.put_string("dimension", info.spawn_dimension.clone());
     spawn_comp.put(
         "pos",
         NbtTag::IntArray(vec![info.spawn_x, info.spawn_y, info.spawn_z]),
@@ -388,21 +396,32 @@ impl WorldInfoReader for AnvilLevelInfo {
             }
             Err(error) => return Err(error.into()),
         };
-        let root = read_gzip_compound_tag(file)
+        let mut root = read_gzip_compound_tag(file)
             .map_err(|e| WorldInfoError::DeserializationError(e.to_string()))?;
-        let Some(data) = root.get_compound(LEVEL_DATA_TAG) else {
+        let Some(NbtTag::Compound(mut data)) = root.child_tags.remove(LEVEL_DATA_TAG) else {
             error!("The level.dat file has no {LEVEL_DATA_TAG} compound and is therefore corrupt");
             return Err(WorldInfoError::DeserializationError("Missing Data".into()));
         };
 
-        check_data_version(data)?;
-        check_level_version(data)?;
+        check_data_version(&data)?;
+        check_level_version(&data)?;
 
-        let Some(seed) = stored_world_seed(level_folder, data) else {
+        if let Some(data_version) = data.get_int("DataVersion")
+            && data_version < MAXIMUM_SUPPORTED_WORLD_DATA_VERSION
+        {
+            pumpkin_datafix::update_to_current(
+                pumpkin_datafix::DataFixType::Level,
+                &mut data,
+                data_version,
+                &pumpkin_datafix::FixContext::default(),
+            );
+        }
+
+        let Some(seed) = stored_world_seed(level_folder, &data) else {
             return Err(WorldInfoError::MissingWorldSeed);
         };
 
-        let mut level_data = level_data_from_nbt(data, seed);
+        let mut level_data = level_data_from_nbt(&data, seed);
 
         if let Some(wgs) = read_world_gen_settings(level_folder) {
             level_data.world_gen_settings = wgs;
@@ -851,7 +870,7 @@ mod test {
         assert_eq!(data.border_size, 1024.0);
         assert_eq!(data.border_safe_zone, 5.0);
         assert_eq!(data.day_time, 5000);
-        assert_eq!(data.data_version, MINIMUM_SUPPORTED_WORLD_DATA_VERSION);
+        assert_eq!(data.data_version, MAXIMUM_SUPPORTED_WORLD_DATA_VERSION);
         assert_eq!(data.level_version, MINIMUM_SUPPORTED_LEVEL_VERSION);
         assert_eq!(data.world_version.name, "1.21.9");
         assert_eq!(data.world_version.id, MINIMUM_SUPPORTED_WORLD_DATA_VERSION);
@@ -993,6 +1012,7 @@ mod test {
         original.difficulty = Difficulty::Easy;
         original.difficulty_locked = true;
         original.set_pos(16, -32);
+        original.spawn_dimension = "minecraft:the_end".to_string();
         original.spawn_y = 64;
         original.spawn_yaw = 45.0;
         original.border_size = 2048.0;
@@ -1085,6 +1105,7 @@ mod test {
             },
             enabled_features: vec!["minecraft:vanilla".to_string()],
             enabled_features_missing: false,
+            spawn_dimension: "minecraft:overworld".to_string(),
             data_version: 4189,
             day_time: 1727,
             difficulty: Difficulty::Normal,
@@ -1184,7 +1205,7 @@ mod test {
 
         // 26.2 spawn compound
         let mut spawn_comp = NbtCompound::new();
-        spawn_comp.put_string("dimension", "minecraft:overworld".to_string());
+        spawn_comp.put_string("dimension", "minecraft:the_nether".to_string());
         spawn_comp.put("pos", NbtTag::IntArray(vec![42, -60, 99]));
         spawn_comp.put_float("pitch", 15.0);
         spawn_comp.put_float("yaw", 180.0);
@@ -1217,6 +1238,7 @@ mod test {
         write_world_gen_settings(temp_dir.path(), &wgs, 5023).unwrap();
 
         let loaded = AnvilLevelInfo.read_world_info(temp_dir.path()).unwrap();
+        assert_eq!(loaded.spawn_dimension, "minecraft:the_nether");
         assert_eq!(loaded.spawn_x, 42);
         assert_eq!(loaded.spawn_y, -60);
         assert_eq!(loaded.spawn_z, 99);

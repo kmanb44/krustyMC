@@ -9,4 +9,7 @@ pub struct VillagerReplenishTradeEvent {
 
     /// The number of times the trade was restocked.
     pub restock_quantity: i32,
+
+    /// Which of the villager's trades.
+    pub recipe_index: i32,
 }

@@ -1,4 +1,3 @@
-use std::cell::RefCell;
 use std::sync::Arc;
 
 use crate::block::blocks::weathering_copper;
@@ -41,7 +40,6 @@ use crate::entity::EntityBase;
 use crate::entity::passive::cat::CatEntity;
 use crate::entity::passive::tamable::TamableAnimal;
 use crate::entity::player::Player;
-use crate::plugin::api::events::world::loot_generate::LootGenerateEvent;
 use crate::world::World;
 use crate::world::loot::{LootContextParameters, generate_loot_from_handle};
 use pumpkin_data::BlockState;
@@ -196,51 +194,11 @@ fn combine_halves(
     }
 }
 
-thread_local! {
-    /// Chests (world address, position) whose `LootGenerateEvent` is being handled on this thread.
-    static LOOT_EVENT_DISPATCH: RefCell<Vec<(usize, BlockPos)>> = const { RefCell::new(Vec::new()) };
-}
-
-/// Keeps a chest in [`LOOT_EVENT_DISPATCH`] while its event fires, also if a handler panics.
-struct LootEventDispatch;
-
-impl LootEventDispatch {
-    fn enter(chest: (usize, BlockPos)) -> Self {
-        LOOT_EVENT_DISPATCH.with_borrow_mut(|chests| chests.push(chest));
-        Self
-    }
-}
-
-impl Drop for LootEventDispatch {
-    fn drop(&mut self) {
-        LOOT_EVENT_DISPATCH.with_borrow_mut(Vec::pop);
-    }
-}
-
 /// Vanilla `RandomizableContainer.unpackLootTable`: fills the chest from its pending loot table once.
 fn unpack_loot_table(world: &World, entity: &Arc<dyn BlockEntity>, player: Option<&Player>) {
-    // Fired before the loot lock -> a handler reading this chest would unpack it again.
-    // A cancel still clears the key, the chest just stays empty.
-    // TODO let `LootGenerateEvent` carry the container, context and generated items so a plugin can edit the loot.
-    // TODO concurrent first unpacks on different threads each fire the event, only the one that takes the
-    // key decides. One event per unpack needs an "unpacking" loot state that other threads wait on.
-    let chest = (std::ptr::from_ref(world) as usize, entity.get_position());
-    // A handler reading this chest lands here again: it stays packed, the outer call decides.
-    if LOOT_EVENT_DISPATCH.with_borrow(|chests| chests.contains(&chest)) {
-        return;
-    }
-    let cancelled_key = entity.loot_table_key().filter(|key| {
-        let _dispatch = LootEventDispatch::enter(chest);
-        world.cancelled_by_plugin(|| LootGenerateEvent::new(key.clone()))
-    });
     let mut unpacked = None;
     entity.unpack_loot_table_with(&mut |loot_key, seed| {
-        // The cancel only covers the key the event saw.
-        let items = if cancelled_key.as_deref() == Some(loot_key.as_str()) {
-            Vec::new()
-        } else {
-            generate_chest_loot(world, entity, player, &loot_key, seed)
-        };
+        let items = generate_chest_loot(world, entity, player, &loot_key, seed);
         unpacked = Some(loot_key);
         items
     });
@@ -278,7 +236,13 @@ fn generate_chest_loot(
         }),
         ..Default::default()
     };
-    generate_loot_from_handle(&table, seed, &params)
+    // The key is gone and no lock is held: a plugin that reads this chest finds it empty.
+    crate::world::loot::ask_loot(
+        loot_key,
+        crate::world::loot::LootHolder::Block(entity.get_position()),
+        &params,
+        generate_loot_from_handle(&table, seed, &params),
+    )
 }
 
 /// Vanilla `ChestBlock.getContainer` with `ignoreBeingBlocked = true`: a double chest is one container.

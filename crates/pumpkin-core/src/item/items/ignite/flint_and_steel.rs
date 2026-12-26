@@ -1,4 +1,5 @@
 use crate::block::registry::BlockActionResult;
+use crate::entity::EntityBase;
 use crate::entity::player::Player;
 use crate::item::ItemBehaviour;
 use crate::item::ItemMetadata;
@@ -15,8 +16,6 @@ use pumpkin_world::world::BlockFlags;
 use std::sync::Arc;
 
 use crate::item::items::ignite::ignition::Ignition;
-
-use crate::plugin::api::events::world::portal_create::{PortalCreateEvent, PortalType};
 
 pub struct FlintAndSteelItem;
 
@@ -38,24 +37,6 @@ impl ItemBehaviour for FlintAndSteelItem {
         _server: &Server,
     ) -> BlockActionResult {
         let world = player.world();
-        let server_ref = world.server.upgrade();
-        if let Some(server_ref) = server_ref {
-            let player_arc = world.get_player_by_uuid(player.gameprofile.id);
-            let mut event = crate::plugin::api::events::block::block_ignite::BlockIgniteEvent::new(
-                location,
-                &pumpkin_data::Block::FIRE,
-                player_arc,
-            );
-            event = server_ref.plugin_manager.fire_blocking(&server_ref, event);
-            let mut portal_event = PortalCreateEvent::new(location, PortalType::Nether);
-            portal_event = server_ref
-                .plugin_manager
-                .fire_blocking(&server_ref, portal_event);
-            if event.cancelled || portal_event.cancelled {
-                return BlockActionResult::Fail;
-            }
-        }
-
         let ignited = Ignition::ignite_block(
             |world: Arc<World>, pos: BlockPos, new_state_id: BlockStateId| {
                 let pitch = rand::RngExt::random::<f32>(&mut rand::rng()).mul_add(0.4, 0.8);
@@ -78,6 +59,9 @@ impl ItemBehaviour for FlintAndSteelItem {
             location,
             location.offset(face.to_offset()),
             block,
+            "FLINT_AND_STEEL",
+            Some(player.get_entity()),
+            None,
         );
 
         if ignited && player.gamemode.load() != pumpkin_util::GameMode::Creative {

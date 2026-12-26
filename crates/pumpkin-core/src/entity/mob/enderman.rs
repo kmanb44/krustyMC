@@ -245,7 +245,7 @@ impl EndermanEntity {
     }
 
     fn repeatedly_try_to_teleport(&self) {
-        if !self.mob_entity.living_entity.entity.has_vehicle() {
+        if !self.mob_entity.living_entity.entity.has_vehicle() && self.may_escape("INDIRECT") {
             for _ in 0..TELEPORT_ATTEMPTS {
                 if self.teleport_randomly() {
                     return;
@@ -359,6 +359,29 @@ impl EndermanEntity {
     }
 
     pub fn is_player_staring(&self, player: &Player) -> bool {
+        self.is_stared_at(player)
+            && !crate::plugin::api::events::small::Small::EndermanAttack.is_refused(
+                &player.world(),
+                |event| {
+                    event.entity = Some(self.get_entity().entity_id);
+                    event.other = Some(player.entity_id());
+                },
+            )
+    }
+
+    /// Whether plugins let it teleport away for that reason.
+    pub fn may_escape(&self, reason: &str) -> bool {
+        let entity = self.get_entity();
+        !crate::plugin::api::events::small::Small::EndermanEscape.is_refused(
+            &entity.world.load(),
+            |event| {
+                event.entity = Some(entity.entity_id);
+                event.text = reason.to_string();
+            },
+        )
+    }
+
+    fn is_stared_at(&self, player: &Player) -> bool {
         let equipment = player.living_entity.entity_equipment.try_lock();
         if let Ok(equipment) = equipment
             && let Some(head_stack) = equipment.equipment.get(&EquipmentSlot::HEAD)
@@ -542,7 +565,9 @@ impl Mob for EndermanEntity {
             && self.get_random().random::<f32>() * 30.0 < (brightness - 0.4) * 2.0
         {
             self.set_target(None);
-            self.teleport_randomly();
+            if self.may_escape("RUNAWAY") {
+                self.teleport_randomly();
+            }
         }
     }
 
@@ -593,7 +618,7 @@ impl Mob for EndermanEntity {
     /// Runs after the damage attempt even when it was blocked.
     fn post_damage_with_context(
         &self,
-        _damage_type: DamageType,
+        damage_type: DamageType,
         source: Option<&dyn EntityBase>,
         cause: Option<&dyn EntityBase>,
     ) {
@@ -610,7 +635,13 @@ impl Mob for EndermanEntity {
         {
             return;
         }
-        if self.get_random().random_range(0..10) != 0 {
+        if self.get_random().random_range(0..10) != 0
+            && self.may_escape(if damage_type == DamageType::DROWN {
+                "DROWN"
+            } else {
+                "RUNAWAY"
+            })
+        {
             self.teleport_randomly();
         }
     }

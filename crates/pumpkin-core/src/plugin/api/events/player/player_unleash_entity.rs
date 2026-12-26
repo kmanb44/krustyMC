@@ -13,6 +13,12 @@ pub struct PlayerUnleashEntityEvent {
 
     /// The ID of the unleashed entity.
     pub entity_id: i32,
+
+    /// The hand it is done with.
+    pub hand: pumpkin_util::Hand,
+
+    /// Whether the lead falls.
+    pub drop_leash: bool,
 }
 
 impl PlayerEvent for PlayerUnleashEntityEvent {

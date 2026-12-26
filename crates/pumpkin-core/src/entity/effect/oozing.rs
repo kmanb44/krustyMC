@@ -34,7 +34,7 @@ impl MobEffect for OozingMobEffect {
                 slime.set_size(2, true);
             }
 
-            world.spawn_entity(entity_arc);
+            world.spawn_creature(entity_arc, crate::plugin::api::events::entity::creature_spawn::CreatureSpawnReason::PotionEffect, None);
         }
     }
 }

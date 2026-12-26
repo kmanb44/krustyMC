@@ -1,4 +1,5 @@
 use pumpkin_macros::{Event, cancellable};
+use pumpkin_util::text::TextComponent;
 use std::sync::Arc;
 
 use crate::entity::player::Player;
@@ -17,8 +18,14 @@ pub struct PlayerChatEvent {
     /// The message being sent.
     pub message: String,
 
-    /// The recipients of the message. If empty, the message is broadcasted to all players.
+    /// The players who get the message: everyone online, unless a plugin changes the list.
     pub recipients: Vec<Arc<Player>>,
+
+    /// The Bukkit format string a plugin set, such as `<%1$s> %2$s`. Only plugins read it.
+    pub format: Option<String>,
+
+    /// The whole line as a plugin wants it shown. Replaces the format of the server's config.
+    pub rendered: Option<TextComponent>,
 
     /// The optional 256-byte cryptographic signature of the message.
     pub signature: Option<Vec<u8>>,
@@ -30,7 +37,7 @@ impl PlayerChatEvent {
     /// # Arguments
     /// - `player`: A reference to the player sending the message.
     /// - `message`: The message being sent.
-    /// - `recipients`: The recipients of the message. If empty, the message is broadcasted to all players.
+    /// - `recipients`: The players who get the message.
     /// - `signature`: The optional cryptographic signature of the message.
     ///
     /// # Returns
@@ -45,6 +52,8 @@ impl PlayerChatEvent {
             player,
             message,
             recipients,
+            format: None,
+            rendered: None,
             signature,
             cancelled: false,
         }

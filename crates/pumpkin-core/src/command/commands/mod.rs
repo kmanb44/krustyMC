@@ -12,6 +12,7 @@ mod ban;
 mod banip;
 mod banlist;
 mod bossbar;
+mod buildid;
 mod clear;
 mod clone;
 mod compute;
@@ -130,6 +131,7 @@ pub fn default_dispatcher(
     list::register(&mut dispatcher, registry);
     locate::register(&mut dispatcher, registry);
     loot::register(&mut dispatcher, registry);
+    buildid::register(&mut dispatcher, registry);
     seed::register(&mut dispatcher, registry);
     saveall::register(&mut dispatcher, registry);
     saveoff::register(&mut dispatcher, registry);
@@ -305,7 +307,7 @@ fn register_permissions(registry: &PermissionRegistry) {
         .register_permission(Permission::new(
             "minecraft:command.selector",
             "Allows a player to use selector variables",
-            PermissionDefault::Allow,
+            PermissionDefault::Op(PermissionLvl::Two),
         ))
         .unwrap_or_else(|e| tracing::warn!("{e}"));
     // Checked with vanilla's isOp mapped to level One, see `NBT_PLACE_PERMISSION`.
@@ -323,6 +325,8 @@ mod override_tests {
     use pumpkin_config::{CommandOverride, CommandsConfig};
     use pumpkin_util::PermissionLvl;
     use pumpkin_util::permission::{PermissionDefault, PermissionManager};
+
+    use pumpkin_util::translation::{Locale, get_translation};
 
     use super::default_dispatcher;
 
@@ -399,6 +403,17 @@ mod override_tests {
 
         assert!(!dispatcher.is_disabled("notacommand"));
         assert!(dispatcher.has_command("gamemode"));
+    }
+
+    #[test]
+    fn every_command_description_is_translatable() {
+        let dispatcher = default_dispatcher(&PermissionManager::new(), &CommandsConfig::default());
+
+        for (name, description) in dispatcher.get_all_commands() {
+            let key = format!("pumpkin:help.description.{name}");
+            assert_eq!(get_translation(&key, Locale::EnUs), description, "{name}");
+            assert_ne!(get_translation(&key, Locale::FrFr), description, "{name}");
+        }
     }
 
     #[test]

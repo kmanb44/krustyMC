@@ -109,18 +109,25 @@ impl CreeperEntity {
         } else {
             1.0
         };
+        let world = entity.world.load();
+        let Some((power, fire)) = world.prime_explosion(entity, radius * multiplier, false) else {
+            // Vanilla has no way to stop it; Paper resets the swelling.
+            self.current_fuse_time.store(0, Ordering::Relaxed);
+            self.set_ignited(false);
+            return;
+        };
         self.mob_entity
             .living_entity
             .dead
             .store(true, Ordering::Relaxed);
-        let world = entity.world.load();
-        let pos = entity.pos.load();
-        world.explode_from(
-            self,
-            pos,
-            radius * multiplier,
-            crate::world::ExplosionInteraction::Mob,
-        );
+        let explosion = crate::world::explosion::Explosion::new(
+            power,
+            entity.pos.load(),
+            world.get_block_interaction(crate::world::ExplosionInteraction::Mob),
+        )
+        .with_source(self)
+        .with_fire(fire);
+        world.run_explosion(&explosion);
         // TODO: spawn area effect cloud with potion effects
         entity.remove();
     }
@@ -197,14 +204,22 @@ impl Mob for CreeperEntity {
         caller: &dyn EntityBase,
         lightning: &crate::entity::lightning::LightningBoltEntity,
     ) {
-        self.charged.store(true, Ordering::Relaxed);
-        self.mob_entity
-            .living_entity
-            .entity
-            .set_synced_data(pumpkin_data::tracked_data::creeper::CHARGED, true);
         self.mob_entity
             .living_entity
             .on_lightning_strike(caller, lightning);
+        if let Some(server) = self.get_entity().world.load().server.upgrade() {
+            let mut event =
+                crate::plugin::api::events::entity::creeper_power::CreeperPowerEvent::new(
+                    self.get_entity().entity_id,
+                    Some(lightning.get_entity().entity_id),
+                    "lightning".into(),
+                );
+            event = server.plugin_manager.fire_blocking(&server, event);
+            if event.cancelled {
+                return;
+            }
+        }
+        self.set_charged(true);
     }
 
     fn mob_tick(&self, _caller: &dyn EntityBase) {
@@ -294,6 +309,22 @@ impl CreeperEntity {
     }
 
     pub fn set_ignited(&self, ignited: bool) {
+        let entity = &self.mob_entity.living_entity.entity;
+        let mut ignited = ignited;
+        if ignited != self.ignited.load(Ordering::Relaxed)
+            && let Some(event) = crate::plugin::api::events::small::Small::CreeperIgnite.ask(
+                &entity.world.load(),
+                |event| {
+                    event.entity = Some(entity.entity_id);
+                    event.flag = ignited;
+                },
+            )
+        {
+            if event.cancelled {
+                return;
+            }
+            ignited = event.flag;
+        }
         self.ignited.store(ignited, Ordering::Relaxed);
         let entity = &self.mob_entity.living_entity.entity;
         entity.set_synced_data(pumpkin_data::tracked_data::creeper::IS_IGNITED, ignited);

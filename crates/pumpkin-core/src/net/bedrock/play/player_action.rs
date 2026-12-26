@@ -87,7 +87,7 @@ impl BedrockClient {
                             );
                             player.apply_tool_damage_for_block_break(broken_state);
                             if can_harvest {
-                                player.add_exhaustion(MINE_BLOCK_EXHAUSTION);
+                                player.add_exhaustion(MINE_BLOCK_EXHAUSTION, "BLOCK_MINED");
                             }
                             let item_id = player.inventory().held_item().item.id;
                             player.increment_stat(
@@ -190,7 +190,7 @@ impl BedrockClient {
                                 .broken(&world, block, player, &location, server, state);
                             player.apply_tool_damage_for_block_break(state);
                             if can_harvest {
-                                player.add_exhaustion(MINE_BLOCK_EXHAUSTION);
+                                player.add_exhaustion(MINE_BLOCK_EXHAUSTION, "BLOCK_MINED");
                             }
                             let item_id = player.inventory().held_item().item.id;
                             player.increment_stat(

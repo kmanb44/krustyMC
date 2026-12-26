@@ -75,12 +75,16 @@ impl ClientPacket for CRespawn {
             if v1_16_2 && *version < JavaMinecraftVersion::V_1_19 {
                 let dim_type_compound = crate::java::client::play::login::get_dimension_type_nbt(
                     *version,
-                    self.player_spawn_info.dimension.minecraft_name,
+                    crate::java::client::play::player_spawn_data::type_name(
+                        &self.player_spawn_info.dimension,
+                    ),
                 );
                 let dim_bytes = pumpkin_nbt::Nbt::new(String::new(), dim_type_compound).write();
                 write.write_all(&dim_bytes)?;
             } else {
-                write.write_string(self.player_spawn_info.dimension.minecraft_name)?;
+                write.write_string(crate::java::client::play::player_spawn_data::type_name(
+                    &self.player_spawn_info.dimension,
+                ))?;
             }
             write.write_string(self.player_spawn_info.dimension.minecraft_name)?;
             write.write_i64_be(self.player_spawn_info.hashed_seed)?;

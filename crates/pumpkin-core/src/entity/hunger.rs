@@ -1,6 +1,7 @@
 use super::{NBTStorage, NBTStorageInit, player::Player};
 use crossbeam::atomic::AtomicCell;
 use pumpkin_data::damage::DamageType;
+use pumpkin_data::item_stack::ItemStack;
 use pumpkin_nbt::compound::NbtCompound;
 use pumpkin_util::Difficulty;
 
@@ -13,6 +14,10 @@ pub struct HungerManager {
     pub saturation: AtomicCell<f32>,
     pub exhaustion: AtomicCell<f32>,
     pub tick_timer: AtomicCell<u32>,
+    /// Ticks between healing with saturation, healing without it, and starving. Plugins set them.
+    pub saturated_regen_rate: AtomicCell<u32>,
+    pub unsaturated_regen_rate: AtomicCell<u32>,
+    pub starvation_rate: AtomicCell<u32>,
 }
 
 impl Default for HungerManager {
@@ -22,6 +27,9 @@ impl Default for HungerManager {
             saturation: AtomicCell::new(5.0),
             exhaustion: AtomicCell::new(0.0),
             tick_timer: AtomicCell::new(0),
+            saturated_regen_rate: AtomicCell::new(10),
+            unsaturated_regen_rate: AtomicCell::new(80),
+            starvation_rate: AtomicCell::new(80),
         }
     }
 }
@@ -48,31 +56,35 @@ impl HungerManager {
             if saturation > 0.0 {
                 saturation = (saturation - 1.0).max(0.0);
             } else if difficulty != Difficulty::Peaceful {
-                level = level.saturating_sub(1);
+                // A refused one still costs the exhaustion, like in Paper.
+                level = player
+                    .ask_food_level(level.saturating_sub(1), None)
+                    .unwrap_or(level);
             }
             needs_sync = true;
         }
 
         if natural_regen && saturation > 0.0 && can_heal && level >= 20 {
             timer += 1;
-            if timer >= 10 {
+            if timer >= self.saturated_regen_rate.load() {
                 let cost = saturation.min(6.0);
                 heal_amount = cost / 6.0;
-                exhaustion = (exhaustion + cost).min(MAX_EXHAUSTION);
+                exhaustion =
+                    (exhaustion + player.ask_exhaustion(cost, "REGEN")).min(MAX_EXHAUSTION);
                 timer = 0;
                 needs_sync = true;
             }
         } else if natural_regen && level >= 18 && can_heal {
             timer += 1;
-            if timer >= 80 {
+            if timer >= self.unsaturated_regen_rate.load() {
                 heal_amount = 1.0;
-                exhaustion = (exhaustion + 6.0).min(MAX_EXHAUSTION);
+                exhaustion = (exhaustion + player.ask_exhaustion(6.0, "REGEN")).min(MAX_EXHAUSTION);
                 timer = 0;
                 needs_sync = true;
             }
         } else if level == 0 {
             timer += 1;
-            if timer >= 80 {
+            if timer >= self.starvation_rate.load() {
                 timer = 0;
                 let should_starve = health > 10.0
                     || difficulty == Difficulty::Hard
@@ -98,7 +110,7 @@ impl HungerManager {
             player.send_health();
         }
         if heal_amount > 0.0 {
-            player.heal_naturally(heal_amount);
+            player.heal_naturally(heal_amount, "SATIATED");
         }
         if damage_amount > 0.0 {
             player
@@ -107,8 +119,12 @@ impl HungerManager {
         }
     }
 
-    pub fn eat(&self, player: &Player, food: u8, saturation: f32) {
+    pub fn eat(&self, player: &Player, food: u8, saturation: f32, item: Option<&ItemStack>) {
         let new_level = self.level.load().saturating_add(food).min(MAX_FOOD);
+        let Some(new_level) = player.ask_food_level(new_level, item) else {
+            player.send_health();
+            return;
+        };
         let new_sat = (self.saturation.load() + saturation).clamp(0.0, f32::from(new_level));
 
         self.level.store(new_level);

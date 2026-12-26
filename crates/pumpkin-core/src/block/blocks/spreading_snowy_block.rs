@@ -134,7 +134,9 @@ impl SpreadingSnowyBlock {
         default_block_state: &'static BlockState,
     ) {
         if !Self::can_stay_alive(state, world, pos) {
-            world.set_block_state(pos, base_block.default_state.id, BlockFlags::NOTIFY_ALL);
+            if world.may_fade(pos, base_block.default_state.id) {
+                world.set_block_state(pos, base_block.default_state.id, BlockFlags::NOTIFY_ALL);
+            }
         } else if world.get_max_local_raw_brightness(&pos.up()) >= 9 {
             let mut rng = rand::rng();
             for _ in 0..4 {
@@ -157,7 +159,7 @@ impl SpreadingSnowyBlock {
                     let mut props = GrassBlockLikeProperties::from_state_id(default_block_state.id);
                     props.snowy = is_snowy;
                     let new_state_id = props.to_state_id(default_block_state.id.to_block());
-                    world.set_block_state(&test_pos, new_state_id, BlockFlags::NOTIFY_ALL);
+                    world.grow_block(Some(pos), &test_pos, new_state_id, BlockFlags::NOTIFY_ALL);
                 }
             }
         }

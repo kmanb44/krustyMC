@@ -35,6 +35,17 @@ impl JavaClient {
             return Err(BlockPlacingError::InvalidHand);
         };
 
+        let world = player.world();
+        if world.is_in_spawn_protection(player, &position) {
+            player.send_system_message(&TextComponent::translate_cross(
+                pumpkin_data::translation::java::BUILD_SPAWN_PROTECTION,
+                pumpkin_data::translation::java::BUILD_SPAWN_PROTECTION,
+                [TextComponent::text(player.gameprofile.name.clone())],
+            ));
+            resend_use_item_on(player, &world, position, face);
+            return Ok(());
+        }
+
         if player.gamemode.load() == GameMode::Spectator {
             let entity = &player.get_entity();
             let world = entity.world.load_full();
@@ -53,11 +64,7 @@ impl JavaClient {
                 server;
                 event;
                 'cancelled: {
-                    let state_id = world.get_block_state_id(&position);
-                    player.try_send_client_packet(&CBlockUpdate::new(
-                        position,
-                        VarInt(i32::from(state_id.as_u16())),
-                    ));
+                    resend_use_item_on(player, &world, position, face);
                     return Ok(());
                 }
             }}
@@ -86,7 +93,7 @@ impl JavaClient {
         let world = entity.world.load_full();
         let block = world.get_block(&position);
 
-        let event = PlayerInteractEvent::new(
+        let mut event = PlayerInteractEvent::new(
             player,
             InteractAction::RightClickBlock,
             block,
@@ -95,18 +102,18 @@ impl JavaClient {
             hand,
         );
 
-        send_cancellable_blocking! {{
-            server;
-            event;
-            'cancelled: {
-                let state_id = world.get_block_state_id(&position);
-                player.try_send_client_packet(&CBlockUpdate::new(
-                    position,
-                    VarInt(i32::from(state_id.as_u16())),
-                ));
-                return Ok(());
-            }
-        }}
+        event = server.plugin_manager.fire_blocking(server, event);
+        let item_refused =
+            event.use_item == Some(false) || event.cancelled && event.use_item != Some(true);
+        *player
+            .clicked
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) =
+            Some((position, hand, before.clone(), item_refused));
+        if event.cancelled && item_refused {
+            resend_use_item_on(player, &world, position, face);
+            return Ok(());
+        }
 
         let equipment_slot = if matches!(hand, Hand::Right) {
             EquipmentSlot::MAIN_HAND
@@ -123,7 +130,7 @@ impl JavaClient {
         let sneaking = player.get_entity().is_sneaking();
 
         // Code based on the java class ServerPlayerInteractionManager
-        if !(sneaking && (!held_item_empty || !off_hand_item_empty)) {
+        if !event.cancelled && !(sneaking && (!held_item_empty || !off_hand_item_empty)) {
             let result = Self::call_use_item_on(
                 player,
                 &position,
@@ -144,6 +151,11 @@ impl JavaClient {
                 }
                 return Ok(());
             }
+        }
+
+        if item_refused {
+            resend_use_item_on(player, &world, position, face);
+            return Ok(());
         }
 
         if item.is_empty() {
@@ -247,6 +259,7 @@ impl JavaClient {
         location: BlockPos,
         face: BlockDirection,
     ) -> Result<bool, BlockPlacingError> {
+        let placement_world = player.world();
         match server
             .block_registry
             .place_block(player, block, server, use_item_on, location, face)
@@ -258,7 +271,10 @@ impl JavaClient {
                 ));
                 Ok(true)
             }
-            Ok(None) => Ok(false),
+            Ok(None) => {
+                resend_use_item_on(player, &placement_world, location, face);
+                Ok(false)
+            }
             Err(crate::block::registry::BlockPlacingError::InvalidGamemode) => {
                 Err(BlockPlacingError::InvalidGamemode)
             }
@@ -266,6 +282,23 @@ impl JavaClient {
                 Err(BlockPlacingError::BlockOutOfWorld)
             }
         }
+    }
+}
+
+/// Upstream #5095: resends the clicked block and the one next to it, like the end of
+/// `handleUseItemOn`, so a refused placement leaves no ghost block.
+fn resend_use_item_on(
+    player: &Player,
+    world: &Arc<World>,
+    position: BlockPos,
+    face: BlockDirection,
+) {
+    for position in [position, position.offset(face.to_offset())] {
+        let state_id = world.get_block_state_id(&position);
+        player.try_send_client_packet(&CBlockUpdate::new(
+            position,
+            VarInt(i32::from(state_id.as_u16())),
+        ));
     }
 }
 

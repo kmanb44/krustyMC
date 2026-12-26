@@ -66,7 +66,7 @@ fn global_pos_from_tag(tag: &NbtTag) -> Option<GlobalPos> {
     let NbtTag::Compound(compound) = tag else {
         return None;
     };
-    let dimension = Dimension::from_name(compound.get_string("dimension")?)?;
+    let dimension = crate::world::dimension_by_name(compound.get_string("dimension")?)?;
     let pos = block_pos_from_tag(compound.get("pos")?)?;
     Some(GlobalPos::new(dimension, pos))
 }

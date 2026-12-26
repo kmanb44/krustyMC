@@ -13,6 +13,8 @@ pub struct BlockCookEvent {
     pub world: Arc<World>,
     pub source: ItemStack,
     pub result: ItemStack,
+    /// The recipe.
+    pub recipe_id: String,
 }
 
 impl BlockCookEvent {
@@ -22,12 +24,14 @@ impl BlockCookEvent {
         world: Arc<World>,
         source: ItemStack,
         result: ItemStack,
+        recipe_id: String,
     ) -> Self {
         Self {
             block_pos,
             world,
             source,
             result,
+            recipe_id,
             cancelled: false,
         }
     }

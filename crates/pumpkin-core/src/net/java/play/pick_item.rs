@@ -38,7 +38,28 @@ impl JavaClient {
             block_entity.collect_pick_item_components(&mut stack);
         }
 
-        let slot_with_stack = player.inventory().get_slot_with_stack(&stack);
+        let mut slot_with_stack = player.inventory().get_slot_with_stack(&stack);
+        if let Some(event) =
+            crate::plugin::api::events::small::Small::PickBlock.ask(&world, |event| {
+                event.entity = Some(player.entity_id());
+                event.block_pos = pick_item.pos;
+                event.item = stack.clone();
+                event.flag = pick_item.include_data;
+                event.value = player.inventory().pick_target(slot_with_stack);
+                event.second_value = i32::from(slot_with_stack);
+            })
+        {
+            if event.cancelled {
+                return;
+            }
+            slot_with_stack = event.second_value.clamp(-1, 35) as i16;
+            // shortcut: when the wanted slot is taken, the next empty one is used
+            if event.value != player.inventory().pick_target(slot_with_stack) {
+                player
+                    .inventory()
+                    .set_selected_slot(event.value.clamp(0, 8) as u8);
+            }
+        }
 
         if slot_with_stack != -1 {
             if PlayerInventory::is_valid_hotbar_index(slot_with_stack as usize) {
@@ -97,7 +118,28 @@ impl JavaClient {
         if let Some(item) = found_egg.and_then(Item::from_id) {
             let stack = ItemStack::new(1, item);
 
-            let slot_with_stack = player.inventory().get_slot_with_stack(&stack);
+            let mut slot_with_stack = player.inventory().get_slot_with_stack(&stack);
+            if let Some(event) =
+                crate::plugin::api::events::small::Small::PickEntity.ask(&world, |event| {
+                    event.entity = Some(player.entity_id());
+                    event.other = Some(target.get_entity().entity_id);
+                    event.item = stack.clone();
+                    event.flag = pick_item.include_data;
+                    event.value = player.inventory().pick_target(slot_with_stack);
+                    event.second_value = i32::from(slot_with_stack);
+                })
+            {
+                if event.cancelled {
+                    return;
+                }
+                slot_with_stack = event.second_value.clamp(-1, 35) as i16;
+                // shortcut: when the wanted slot is taken, the next empty one is used
+                if event.value != player.inventory().pick_target(slot_with_stack) {
+                    player
+                        .inventory()
+                        .set_selected_slot(event.value.clamp(0, 8) as u8);
+                }
+            }
 
             if slot_with_stack != -1 {
                 if PlayerInventory::is_valid_hotbar_index(slot_with_stack as usize) {

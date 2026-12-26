@@ -77,7 +77,8 @@ impl BlockBehaviour for RespawnAnchorBlock {
                 args.world
                     .get_block_interaction(ExplosionInteraction::Block),
             )
-            .with_damage_type(DamageType::BAD_RESPAWN_POINT);
+            .with_damage_type(DamageType::BAD_RESPAWN_POINT)
+            .with_fire(true);
             args.world.run_explosion(&explosion);
             return BlockActionResult::SuccessServer;
         }
@@ -85,7 +86,14 @@ impl BlockBehaviour for RespawnAnchorBlock {
         let player = args.player;
         let world = args.world;
         let pos = *args.position;
-        if player.set_respawn_point(world.dimension.clone(), pos, 0.0, 0.0, false) {
+        if player.change_respawn_point(
+            world.dimension.clone(),
+            pos,
+            0.0,
+            0.0,
+            false,
+            "RESPAWN_ANCHOR",
+        ) {
             world.play_sound(
                 Sound::BlockRespawnAnchorSetSpawn,
                 SoundCategory::Blocks,

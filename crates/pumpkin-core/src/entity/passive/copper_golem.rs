@@ -328,7 +328,18 @@ impl CopperGolemEntity {
 }
 
 impl Shearable for CopperGolemEntity {
-    fn shear(&self, category: SoundCategory, _tool: &ItemStack) -> bool {
+    fn shearing_drops(&self, _tool: &ItemStack) -> Vec<ItemStack> {
+        vec![
+            self.mob_entity
+                .living_entity
+                .entity_equipment
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .get(&EQUIPMENT_SLOT_ANTENNA),
+        ]
+    }
+
+    fn shear(&self, category: SoundCategory, drops: Vec<ItemStack>) -> bool {
         let antenna_item = self
             .mob_entity
             .set_item_slot(&EQUIPMENT_SLOT_ANTENNA, ItemStack::EMPTY.clone());
@@ -339,7 +350,9 @@ impl Shearable for CopperGolemEntity {
         let world = entity.world.load();
         let pos = entity.pos.load();
         world.play_sound(Sound::EntityCopperGolemShear, category, &pos);
-        entity.spawn_at_location_with_offset(antenna_item, Vector3::new(0.0, 1.5, 0.0));
+        for drop in drops {
+            entity.spawn_at_location_with_offset(drop, Vector3::new(0.0, 1.5, 0.0));
+        }
         true
     }
 

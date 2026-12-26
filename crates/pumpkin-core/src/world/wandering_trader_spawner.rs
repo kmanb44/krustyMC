@@ -147,7 +147,11 @@ impl WanderingTraderSpawner {
         let yaw = rand::rng().random::<f32>() * 360.0;
         entity.get_entity().set_rotation(yaw, 0.0);
         finalize_spawn(&entity, world, EntitySpawnReason::Event, None);
-        world.spawn_entity(entity.clone());
+        world.spawn_creature(
+            entity.clone(),
+            crate::plugin::api::events::entity::creature_spawn::CreatureSpawnReason::Natural,
+            None,
+        );
         entity
     }
 

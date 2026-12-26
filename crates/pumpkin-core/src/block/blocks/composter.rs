@@ -61,8 +61,13 @@ impl BlockBehaviour for ComposterBlock {
         if item_stack.get_data_component::<CompostableImpl>().is_some() && level < 8 {
             if level < 7 {
                 let count = item_stack.item_count;
-                let new_state_id =
-                    Self::insert_item(None, state_id, args.world, item_stack, args.position);
+                let new_state_id = Self::insert_item(
+                    Some(args.player.as_ref()),
+                    state_id,
+                    args.world,
+                    item_stack,
+                    args.position,
+                );
                 if args.player.has_infinite_materials() {
                     item_stack.set_count(count);
                 }
@@ -123,14 +128,29 @@ impl ComposterBlock {
             return state_id;
         }
 
-        let increased = level == 0 || rand::rng().random_bool(f64::from(chance));
+        let mut levels = u8::from(level == 0 || rand::rng().random_bool(f64::from(chance)));
+        // shortcut: not asked for villagers, whose brain and inventory are locked while they compost
+        if source.is_none_or(|source| source.get_player().is_some())
+            && let Some(event) =
+                crate::plugin::api::events::small::Small::Compost.ask(world, |event| {
+                    event.entity = source.map(|source| source.get_entity().entity_id);
+                    event.block_pos = *pos;
+                    event.item = stack.clone();
+                    event.value = i32::from(levels);
+                })
+        {
+            if event.cancelled {
+                return state_id;
+            }
+            levels = event.value.clamp(0, i32::from(7 - level)) as u8;
+        }
         stack.decrement(1);
-        if !increased {
+        if levels == 0 {
             return state_id;
         }
 
         let block = Block::from_state_id(state_id);
-        Self::set_level_with_source(source, world, pos, state_id, block, level + 1)
+        Self::set_level_with_source(source, world, pos, state_id, block, level + levels)
     }
 
     fn set_level_with_source(

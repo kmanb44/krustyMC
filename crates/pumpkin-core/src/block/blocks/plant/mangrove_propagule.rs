@@ -65,29 +65,23 @@ impl MangrovePropaguleBlock {
         pos: &BlockPos,
         block: &Block,
         mut props: MangrovePropaguleLikeProperties,
-        bone_meal: bool,
     ) {
         if props.stage == 0 {
             props.stage = 1;
             world.set_block_state(pos, props.to_state_id(block), BlockFlags::NOTIFY_ALL);
         } else {
-            use crate::plugin::api::events::world::structure_grow::{StructureGrowEvent, TreeType};
-            let mut event = StructureGrowEvent::new(*pos, TreeType::Mangrove, bone_meal);
-            if let Some(server) = world.server.upgrade() {
-                event = server.plugin_manager.fire_blocking(&server, event);
-                if event.cancelled {
-                    return;
-                }
-            }
+            use crate::plugin::api::events::world::structure_grow::TreeType;
             let mut random =
                 RandomGenerator::Xoroshiro(Xoroshiro::from_seed(rand::random::<u64>()));
-            TreeGrower::MANGROVE.grow_tree(
-                world,
-                pos,
-                block,
-                props.to_state_id(block),
-                &mut random,
-            );
+            world.grow_structure(pos, TreeType::Mangrove, || {
+                TreeGrower::MANGROVE.grow_tree(
+                    world,
+                    pos,
+                    block,
+                    props.to_state_id(block),
+                    &mut random,
+                )
+            });
         }
     }
 }
@@ -131,7 +125,7 @@ impl BlockBehaviour for MangrovePropaguleBlock {
         let mut props = MangrovePropaguleLikeProperties::from_state_id(state_id);
         if !props.hanging {
             if rand::random::<u8>().is_multiple_of(7) {
-                Self::advance_tree(args.world, args.position, args.block, props, false);
+                Self::advance_tree(args.world, args.position, args.block, props);
             }
         } else if props.age < MAX_AGE {
             props.age += 1;
@@ -167,7 +161,7 @@ impl BlockBehaviour for MangrovePropaguleBlock {
                 BlockFlags::NOTIFY_ALL,
             );
         } else {
-            Self::advance_tree(args.world, args.position, args.block, props, true);
+            Self::advance_tree(args.world, args.position, args.block, props);
         }
     }
 }

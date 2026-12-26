@@ -1,7 +1,10 @@
+use crate::block::blocks::plant::eyeblossom::EyeblossomBlock;
 use crate::block::registry::BlockActionResult;
 use crate::block::{
     BlockBehaviour, NormalUseArgs, PathComputationType, RandomTickArgs, UseWithItemArgs,
 };
+use crate::entity::player::Player;
+use crate::plugin::player::player_flower_pot_manipulate::PlayerFlowerPotManipulateEvent;
 use pumpkin_data::flower_pot_transformations::get_potted_item;
 use pumpkin_data::game_event::GameEvent;
 use pumpkin_data::item::Item;
@@ -9,7 +12,9 @@ use pumpkin_data::item_stack::ItemStack;
 use pumpkin_data::sound::{Sound, SoundCategory};
 use pumpkin_data::{Block, BlockId, BlockState};
 use pumpkin_macros::pumpkin_block_from_tag;
+use pumpkin_util::math::position::BlockPos;
 use pumpkin_world::world::BlockFlags;
+use std::sync::Arc;
 
 #[pumpkin_block_from_tag("minecraft:flower_pots")]
 pub struct FlowerPotBlock;
@@ -24,6 +29,26 @@ fn get_plant_item_from_potted_block(block: &Block) -> Option<&'static Item> {
     Item::from_registry_key(item_key)
 }
 
+/// Whether plugins let the player do this to the pot.
+fn may_manipulate(
+    player: &Arc<Player>,
+    position: &BlockPos,
+    item: ItemStack,
+    placing: bool,
+) -> bool {
+    let mut event = PlayerFlowerPotManipulateEvent {
+        player: player.clone(),
+        block_pos: *position,
+        item,
+        placing,
+        cancelled: false,
+    };
+    if let Some(server) = player.world().server.upgrade() {
+        event = server.plugin_manager.fire_blocking(&server, event);
+    }
+    !event.cancelled
+}
+
 impl BlockBehaviour for FlowerPotBlock {
     fn use_with_item(&self, args: UseWithItemArgs<'_>) -> BlockActionResult {
         let item = args.item_stack.item;
@@ -33,6 +58,11 @@ impl BlockBehaviour for FlowerPotBlock {
         }
 
         if !args.block.eq(&Block::FLOWER_POT) {
+            return BlockActionResult::Consume;
+        }
+
+        if !may_manipulate(args.player, args.position, args.item_stack.clone(), true) {
+            args.player.sync_inventory_to_client();
             return BlockActionResult::Consume;
         }
 
@@ -62,6 +92,9 @@ impl BlockBehaviour for FlowerPotBlock {
 
         if let Some(plant_item) = get_plant_item_from_potted_block(args.block) {
             let mut stack = ItemStack::new(1, plant_item);
+            if !may_manipulate(args.player, args.position, stack.clone(), false) {
+                return BlockActionResult::Consume;
+            }
             args.player.inventory.insert_stack_anywhere(&mut stack);
             args.player.sync_inventory_to_client();
             if !stack.is_empty() {
@@ -108,6 +141,7 @@ impl BlockBehaviour for FlowerPotBlock {
                 next_block.default_state.id,
                 BlockFlags::NOTIFY_ALL,
             );
+            EyeblossomBlock::spawn_transform_particle(args.world, args.position, should_be_open);
             args.world.play_sound_fine(
                 sound,
                 SoundCategory::Blocks,

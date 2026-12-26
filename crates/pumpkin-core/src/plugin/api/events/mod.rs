@@ -10,6 +10,7 @@ pub mod inventory;
 pub mod player;
 pub mod raid;
 pub mod server;
+pub mod small;
 pub mod vehicle;
 pub mod world;
 

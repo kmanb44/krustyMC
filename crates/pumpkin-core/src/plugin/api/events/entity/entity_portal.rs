@@ -10,6 +10,9 @@ pub struct EntityPortalEvent {
 
     /// The position of the portal block.
     pub portal_pos: BlockPos,
+
+    /// Where the entity goes, exactly. Plugins may change it.
+    pub transition: Option<crate::world::portal::TeleportTransition>,
 }
 
 impl EntityPortalEvent {
@@ -18,6 +21,7 @@ impl EntityPortalEvent {
         Self {
             entity_id,
             portal_pos,
+            transition: None,
             cancelled: false,
         }
     }

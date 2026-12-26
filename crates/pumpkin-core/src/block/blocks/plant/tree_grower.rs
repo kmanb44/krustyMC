@@ -214,6 +214,24 @@ impl TreeGrower {
         let Some(portal) = portal.as_ref() else {
             return false;
         };
+        World::grows_into(match key {
+            FeatureKey::FancyOak | FeatureKey::FancyOakBees005 => "BIG_TREE",
+            FeatureKey::Spruce => "REDWOOD",
+            FeatureKey::MegaSpruce => "MEGA_REDWOOD",
+            FeatureKey::MegaPine => "MEGA_PINE",
+            FeatureKey::Birch | FeatureKey::BirchBees005 => "BIRCH",
+            FeatureKey::JungleTreeNoVine => "SMALL_JUNGLE",
+            FeatureKey::MegaJungleTree => "JUNGLE",
+            FeatureKey::Acacia => "ACACIA",
+            FeatureKey::DarkOak => "DARK_OAK",
+            FeatureKey::PaleOakBonemeal => "PALE_OAK",
+            FeatureKey::Cherry | FeatureKey::CherryBees005 => "CHERRY",
+            FeatureKey::Mangrove => "MANGROVE",
+            FeatureKey::TallMangrove => "TALL_MANGROVE",
+            FeatureKey::AzaleaTree => "AZALEA",
+            FeatureKey::RedPoplar | FeatureKey::OrangePoplar | FeatureKey::YellowPoplar => "POPLAR",
+            _ => "TREE",
+        });
         let mut cache = WorldGenerationCache::new(world.clone(), &pos);
         if !tree.generate(&**portal, &mut cache, random, pos) {
             return false;

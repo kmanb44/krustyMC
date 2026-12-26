@@ -13,6 +13,12 @@ pub enum CauldronChangeReason {
     BottleFill,
     NaturalFill,
     Extinguish,
+    /// Washing a banner.
+    BannerWash,
+    /// Washing leather armor.
+    ArmorWash,
+    /// Washing a shulker box.
+    ShulkerWash,
     Unknown,
 }
 
@@ -26,6 +32,9 @@ pub struct CauldronLevelChangeEvent {
     pub new_level: i32,
     pub reason: CauldronChangeReason,
     pub entity: Option<Arc<dyn EntityBase>>,
+
+    /// The block it becomes; plugins may change it.
+    pub new_state: Option<pumpkin_data::BlockStateId>,
 }
 
 impl CauldronLevelChangeEvent {
@@ -45,6 +54,7 @@ impl CauldronLevelChangeEvent {
             new_level,
             reason,
             entity,
+            new_state: None,
             cancelled: false,
         }
     }

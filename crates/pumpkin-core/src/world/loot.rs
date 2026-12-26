@@ -1,10 +1,11 @@
+use crate::server::recipe::cooking_recipe;
 use crate::{entity::EntityBase, world::World};
 use pumpkin_data::BlockState;
 use pumpkin_data::damage::DamageType;
 use pumpkin_data::data_component_impl::EnchantmentsImpl;
 use pumpkin_data::item::Item;
 use pumpkin_data::item_stack::ItemStack;
-use pumpkin_data::recipes::{CookingRecipeKind, get_cooking_recipe_with_ingredient};
+use pumpkin_data::recipes::CookingRecipeKind;
 use pumpkin_data::tag::Taggable;
 pub use pumpkin_util::loot_table::{
     DynamicLootCondition, DynamicLootEntry, DynamicLootEntryKind, DynamicLootFunction,
@@ -97,15 +98,14 @@ fn direct_attacker_weapon_has_enchantment(params: &LootContextParameters, tag: &
 }
 
 fn smelt(item: &'static Item, count: i32) -> (&'static Item, i32) {
-    let result =
-        get_cooking_recipe_with_ingredient(item, CookingRecipeKind::Smelting).and_then(|recipe| {
-            let id = recipe
-                .result
-                .id
-                .strip_prefix("minecraft:")
-                .unwrap_or(recipe.result.id);
-            Item::from_registry_key(id).map(|item| (item, recipe.result.count))
-        });
+    let result = cooking_recipe(item, CookingRecipeKind::Smelting).and_then(|recipe| {
+        let id = recipe
+            .result
+            .id
+            .strip_prefix("minecraft:")
+            .unwrap_or(recipe.result.id);
+        Item::from_registry_key(id).map(|item| (item, recipe.result.count))
+    });
     let Some((result, multiplier)) = result else {
         tracing::warn!(
             "Couldn't smelt {} because there is no smelting recipe",
@@ -627,13 +627,63 @@ fn place_items(
     }
 }
 
+/// A container whose loot is made when it is first opened.
+#[derive(Clone, Copy)]
+pub enum LootHolder {
+    Block(pumpkin_util::math::position::BlockPos),
+    Entity(i32),
+}
+
+/// Asks plugins about what a container gets.
+pub(crate) fn ask_loot(
+    loot_table: &str,
+    holder: LootHolder,
+    params: &LootContextParameters<'_>,
+    loot: Vec<ItemStack>,
+) -> Vec<ItemStack> {
+    let Some(world) = params.world else {
+        return loot;
+    };
+    let Some(server) = world.server.upgrade() else {
+        return loot;
+    };
+    let mut event = crate::plugin::api::events::world::loot_generate::LootGenerateEvent::new(
+        loot_table.to_string(),
+    );
+    event.world = world.uuid;
+    match holder {
+        LootHolder::Block(pos) => {
+            event.position = pos.to_centered_f64();
+            event.block = Some(pos);
+        }
+        LootHolder::Entity(id) => event.holder_id = Some(id),
+    }
+    if let Some(position) = params.position {
+        event.position = position;
+    }
+    event.entity_id = params
+        .this_entity
+        .map(|entity| entity.get_entity().entity_id);
+    event.luck = params.luck;
+    event.loot = loot;
+    event = server.plugin_manager.fire_blocking(&server, event);
+    if event.cancelled {
+        Vec::new()
+    } else {
+        event.loot
+    }
+}
+
 pub fn fill_chest_inventory_handle(
     inventory: &std::sync::Arc<dyn pumpkin_inventory::Inventory>,
     handle: &LootTableHandle,
     seed: i64,
     params: &LootContextParameters<'_>,
+    loot_table: &str,
+    holder: LootHolder,
 ) {
     let items_to_place = generate_loot_from_handle(handle, seed, params);
+    let items_to_place = ask_loot(loot_table, holder, params, items_to_place);
     place_items_in_chest(inventory, items_to_place, seed);
 }
 

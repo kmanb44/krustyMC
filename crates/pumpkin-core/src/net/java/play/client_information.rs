@@ -49,6 +49,23 @@ impl JavaClient {
                     server_listing: client_information.server_listing,
                 };
 
+                crate::plugin::api::events::small::Small::ClientOptions.ask(
+                    &player.world(),
+                    |event| {
+                        event.entity = Some(player.entity_id());
+                        event.text.clone_from(&new_config.locale);
+                        event.value = i32::from(new_config.view_distance.get());
+                        event.second_value = client_information.chat_mode.0;
+                        event.number = f64::from(new_config.skin_parts);
+                        event.second_number = f64::from(client_information.main_hand.0);
+                        event.flag = new_config.chat_colors;
+                        event.name = format!(
+                            "{} {}",
+                            new_config.text_filtering, new_config.server_listing
+                        );
+                    },
+                );
+
                 // 4. Atomically swap the new config into the player
                 player.config.store(std::sync::Arc::new(new_config));
 
@@ -86,7 +103,7 @@ impl JavaClient {
                 player.send_client_information();
             }
         } else {
-            self.try_kick(&TextComponent::text("Invalid hand or chat type"));
+            self.kick_invalid_packet("Invalid hand or chat type");
         }
     }
 }

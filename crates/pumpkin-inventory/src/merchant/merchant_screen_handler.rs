@@ -21,13 +21,24 @@ use crate::{
 
 type MerchantValidityCheck = Box<dyn Fn(&dyn InventoryPlayer) -> bool + Send + Sync>;
 
+/// What plugins made of a trade: whether it gives experience, and whether it uses the offer up.
+#[derive(Clone, Copy)]
+pub struct TradeTerms {
+    pub reward_exp: bool,
+    pub count_use: bool,
+}
+
 pub struct MerchantScreenHandler {
+    /// The entity that trades.
+    pub merchant: Option<i32>,
+    /// How plugins changed the trade of the current click; `None` is as the offer says.
+    pub terms: Option<TradeTerms>,
     pub inventory: Arc<dyn Inventory>,
     behaviour: ScreenHandlerBehaviour,
     selected_offer: usize,
     active_offer: Option<usize>,
     pub offers: Vec<pumpkin_protocol::java::client::play::MerchantOffer>,
-    pub on_trade: Option<Box<dyn Fn(usize) + Send + Sync>>,
+    pub on_trade: Option<Box<dyn Fn(usize, Option<TradeTerms>) + Send + Sync>>,
     pub on_trade_updated: Option<Box<dyn Fn(bool) + Send + Sync>>,
     pub on_close: Option<Box<dyn Fn() + Send + Sync>>,
     pub validity_check: Option<MerchantValidityCheck>,
@@ -45,6 +56,8 @@ impl MerchantScreenHandler {
         let mut behaviour = ScreenHandlerBehaviour::new(sync_id, Some(WindowType::Merchant));
         behaviour.container_slots = 3;
         let mut handler = Self {
+            merchant: None,
+            terms: None,
             inventory,
             behaviour,
             selected_offer: 0,
@@ -205,10 +218,12 @@ impl MerchantScreenHandler {
         if let Some(cost_b) = cost_b {
             self.consume_payment(usize::from(!swapped), cost_b);
         }
-        self.offers[offer_index].uses += 1;
+        if self.terms.is_none_or(|terms| terms.count_use) {
+            self.offers[offer_index].uses += 1;
+        }
 
         if let Some(on_trade) = &self.on_trade {
-            on_trade(offer_index);
+            on_trade(offer_index, self.terms);
         }
         player.increment_stat(
             StatisticCategory::Custom,
@@ -216,6 +231,46 @@ impl MerchantScreenHandler {
             1,
         );
         true
+    }
+
+    /// The offer that a click trades, if that click takes the result.
+    pub fn offer_taken_by(
+        &mut self,
+        slot: i32,
+        button: i32,
+        mode: &pumpkin_protocol::java::server::play::SlotActionType,
+        player: &dyn InventoryPlayer,
+    ) -> Option<usize> {
+        use pumpkin_protocol::java::server::play::SlotActionType;
+        if slot != 2 {
+            return None;
+        }
+        self.update_result_slot();
+        let result = self.inventory.get_stack(2);
+        if result.is_empty() {
+            return None;
+        }
+        let cursor = self
+            .behaviour
+            .cursor_stack
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        let taken = match mode {
+            SlotActionType::Pickup => {
+                cursor.is_empty()
+                    || (cursor.are_items_and_components_equal(&result)
+                        && cursor.item_count + result.item_count <= result.get_max_stack_size())
+            }
+            SlotActionType::QuickMove => {
+                self.can_fully_insert(&result, 3, self.behaviour.slots.len())
+            }
+            SlotActionType::Swap => usize::try_from(button)
+                .is_ok_and(|slot| player.get_inventory().get_stack(slot).is_empty()),
+            SlotActionType::Throw => cursor.is_empty(),
+            _ => false,
+        };
+        self.active_offer.filter(|_| taken)
     }
 
     /// Completes a trade selected through Bedrock's item-stack request protocol.
@@ -533,6 +588,35 @@ mod tests {
         }
     }
 
+    #[test]
+    fn only_a_click_that_takes_the_result_trades() {
+        let player_inventory = Arc::new(PlayerInventory::new(
+            Arc::new(Mutex::new(EntityEquipment::new())),
+            Arc::default(),
+        ));
+        let player = TestPlayer::new(player_inventory.clone());
+        let payment: Arc<dyn Inventory> = Arc::new(SimpleInventory::new(3));
+        payment.set_stack(0, ItemStack::new(18, &Item::EMERALD));
+        let mut handler =
+            MerchantScreenHandler::new(1, &player_inventory, payment, vec![bookshelf_offer()]);
+
+        let mut offer = |slot, button, mode| handler.offer_taken_by(slot, button, &mode, &player);
+        assert_eq!(offer(2, 0, SlotActionType::Pickup), Some(0));
+        assert_eq!(offer(2, 0, SlotActionType::QuickMove), Some(0));
+        assert_eq!(offer(2, 4, SlotActionType::Swap), Some(0));
+        assert_eq!(offer(0, 0, SlotActionType::Pickup), None);
+        assert_eq!(offer(2, 0, SlotActionType::PickupAll), None);
+        player_inventory.set_stack(4, ItemStack::new(1, &Item::EMERALD));
+        assert_eq!(offer(2, 4, SlotActionType::Swap), None);
+        handler.terms = Some(TradeTerms {
+            reward_exp: false,
+            count_use: false,
+        });
+        handler.on_slot_click(2, 0, SlotActionType::Pickup, &player);
+        assert_eq!(handler.offers[0].uses, 0);
+        assert_eq!(handler.inventory.get_stack(0).item_count, 9);
+    }
+
     fn bookshelf_offer() -> pumpkin_protocol::java::client::play::MerchantOffer {
         single_cost_offer(&Item::EMERALD, 9, &Item::BOOKSHELF, 12)
     }
@@ -697,7 +781,7 @@ mod tests {
         let trade_count = Arc::new(AtomicUsize::new(0));
         handler.on_trade = Some(Box::new({
             let trade_count = trade_count.clone();
-            move |_| {
+            move |_, _| {
                 trade_count.fetch_add(1, Ordering::Relaxed);
             }
         }));
@@ -736,7 +820,7 @@ mod tests {
         let trade_count = Arc::new(AtomicUsize::new(0));
         handler.on_trade = Some(Box::new({
             let trade_count = trade_count.clone();
-            move |_| {
+            move |_, _| {
                 trade_count.fetch_add(1, Ordering::Relaxed);
             }
         }));
@@ -768,7 +852,7 @@ mod tests {
         let traded_offer = Arc::new(AtomicUsize::new(usize::MAX));
         handler.on_trade = Some(Box::new({
             let traded_offer = traded_offer.clone();
-            move |offer_index| {
+            move |offer_index, _| {
                 traded_offer.store(offer_index, Ordering::Relaxed);
             }
         }));
@@ -806,7 +890,7 @@ mod tests {
         let trade_count = Arc::new(AtomicUsize::new(0));
         handler.on_trade = Some(Box::new({
             let trade_count = trade_count.clone();
-            move |_| {
+            move |_, _| {
                 trade_count.fetch_add(1, Ordering::Relaxed);
             }
         }));

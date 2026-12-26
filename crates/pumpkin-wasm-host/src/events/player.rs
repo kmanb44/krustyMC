@@ -244,6 +244,15 @@ impl ToFromWasmEvent for InventoryClickEvent {
         }
     }
 
+    fn apply_wasm_event(&mut self, event: Self::Wit, state: &mut PluginHostState) {
+        let returned = Self::from_wasm_event(event, state);
+        *self = Self {
+            packet_action: self.packet_action,
+            foreign_window: self.foreign_window,
+            ..returned
+        };
+    }
+
     fn from_wasm_event(data: Self::Wit, state: &mut PluginHostState) -> Self {
         Self {
             player: consume_player(state, &data.player),
@@ -254,6 +263,8 @@ impl ToFromWasmEvent for InventoryClickEvent {
             clicked_item: None, // We don't change clicked_item from WASM
             cursor: None,       // We don't change cursor from WASM
             hotbar_button: data.hotbar_button,
+            foreign_window: None,
+            packet_action: None,
             cancelled: data.cancelled,
         }
     }
@@ -405,6 +416,8 @@ impl ToFromWasmEvent for PlayerChatEvent {
                 .into_iter()
                 .map(|recipient| consume_player(state, &recipient))
                 .collect(),
+            format: None,
+            rendered: None,
             signature: data.signature,
             cancelled: data.cancelled,
         }
@@ -838,16 +851,18 @@ impl ToFromWasmEvent for PlayerInteractEvent {
         }
     }
 
-    fn from_wasm_event(data: Self::Wit, state: &mut PluginHostState) -> Self {
-        Self {
-            player: consume_player(state, &data.player),
-            action: from_wasm_interact_action(data.action),
-            clicked_pos: data.clicked_pos.map(from_wasm_block_position),
-            clicked_face: data.clicked_face.map(crate::mob::from_wit_block_direction),
-            hand: from_wasm_hand(data.hand),
-            block: from_wasm_block_name(&data.block),
-            cancelled: data.cancelled,
-        }
+    fn apply_wasm_event(&mut self, data: Self::Wit, state: &mut PluginHostState) {
+        self.player = consume_player(state, &data.player);
+        self.action = from_wasm_interact_action(data.action);
+        self.clicked_pos = data.clicked_pos.map(from_wasm_block_position);
+        self.clicked_face = data.clicked_face.map(crate::mob::from_wit_block_direction);
+        self.hand = from_wasm_hand(data.hand);
+        self.block = from_wasm_block_name(&data.block);
+        self.cancelled = data.cancelled;
+    }
+
+    fn from_wasm_event(_event: Self::Wit, _state: &mut PluginHostState) -> Self {
+        panic!("PlayerInteractEvent comes from the server")
     }
 }
 
@@ -976,20 +991,8 @@ impl ToFromWasmEvent for PlayerInteractEntityEvent {
         self.cancelled = data.cancelled;
     }
 
-    fn from_wasm_event(data: Self::Wit, state: &mut PluginHostState) -> Self {
-        let player = consume_player(state, &data.player);
-        let target = player
-            .world()
-            .get_entity_by_id(data.entity_id)
-            .expect("entity not found");
-        Self {
-            player,
-            target,
-            action: from_wasm_entity_interaction_action(data.action),
-            target_position: None,
-            sneaking: data.sneaking,
-            cancelled: data.cancelled,
-        }
+    fn from_wasm_event(_event: Self::Wit, _state: &mut PluginHostState) -> Self {
+        panic!("PlayerInteractEntityEvent comes from the server")
     }
 }
 
@@ -1010,10 +1013,21 @@ impl ToFromWasmEvent
         }
     }
 
+    fn apply_wasm_event(&mut self, event: Self::Wit, state: &mut PluginHostState) {
+        let returned = Self::from_wasm_event(event, state);
+        *self = Self {
+            item: self.item.clone(),
+            hand: self.hand,
+            ..returned
+        };
+    }
+
     fn from_wasm_event(data: Self::Wit, state: &mut PluginHostState) -> Self {
         Self {
             player: consume_player(state, &data.player),
             item_name: data.item_name,
+            item: pumpkin_data::item_stack::ItemStack::EMPTY.clone(),
+            hand: pumpkin_util::Hand::Right,
             cancelled: data.cancelled,
         }
     }
@@ -1065,11 +1079,20 @@ impl ToFromWasmEvent
         }
     }
 
+    fn apply_wasm_event(&mut self, event: Self::Wit, state: &mut PluginHostState) {
+        let returned = Self::from_wasm_event(event, state);
+        *self = Self {
+            item_entity_id: self.item_entity_id,
+            ..returned
+        };
+    }
+
     fn from_wasm_event(data: Self::Wit, state: &mut PluginHostState) -> Self {
         Self {
             player: consume_player(state, &data.player),
             item_name: data.item_name,
             count: data.count,
+            item_entity_id: 0,
             cancelled: data.cancelled,
         }
     }
@@ -1092,12 +1115,14 @@ impl ToFromWasmEvent
         }
     }
 
-    fn from_wasm_event(data: Self::Wit, state: &mut PluginHostState) -> Self {
-        Self {
-            player: consume_player(state, &data.player),
-            bed_pos: from_wasm_block_position(data.bed_pos),
-            cancelled: data.cancelled,
-        }
+    fn apply_wasm_event(&mut self, data: Self::Wit, state: &mut PluginHostState) {
+        self.player = consume_player(state, &data.player);
+        self.bed_pos = from_wasm_block_position(data.bed_pos);
+        self.cancelled = data.cancelled;
+    }
+
+    fn from_wasm_event(_event: Self::Wit, _state: &mut PluginHostState) -> Self {
+        panic!("PlayerBedEnterEvent comes from the server")
     }
 }
 
@@ -1147,14 +1172,16 @@ impl ToFromWasmEvent
         }
     }
 
-    fn from_wasm_event(data: Self::Wit, state: &mut PluginHostState) -> Self {
-        Self {
-            world: consume_world(state, &data.target_world),
-            player: consume_player(state, &data.player),
-            block_pos: from_wasm_block_position(data.block_pos),
-            bucket: data.bucket,
-            cancelled: data.cancelled,
-        }
+    fn apply_wasm_event(&mut self, data: Self::Wit, state: &mut PluginHostState) {
+        self.world = consume_world(state, &data.target_world);
+        self.player = consume_player(state, &data.player);
+        self.block_pos = from_wasm_block_position(data.block_pos);
+        self.bucket = data.bucket;
+        self.cancelled = data.cancelled;
+    }
+
+    fn from_wasm_event(_event: Self::Wit, _state: &mut PluginHostState) -> Self {
+        panic!("PlayerBucketEmptyEvent comes from the server")
     }
 }
 
@@ -1180,14 +1207,16 @@ impl ToFromWasmEvent
         }
     }
 
-    fn from_wasm_event(data: Self::Wit, state: &mut PluginHostState) -> Self {
-        Self {
-            world: consume_world(state, &data.target_world),
-            player: consume_player(state, &data.player),
-            block_pos: from_wasm_block_position(data.block_pos),
-            bucket: data.bucket,
-            cancelled: data.cancelled,
-        }
+    fn apply_wasm_event(&mut self, data: Self::Wit, state: &mut PluginHostState) {
+        self.world = consume_world(state, &data.target_world);
+        self.player = consume_player(state, &data.player);
+        self.block_pos = from_wasm_block_position(data.block_pos);
+        self.bucket = data.bucket;
+        self.cancelled = data.cancelled;
+    }
+
+    fn from_wasm_event(_event: Self::Wit, _state: &mut PluginHostState) -> Self {
+        panic!("PlayerBucketFillEvent comes from the server")
     }
 }
 
@@ -1351,6 +1380,7 @@ impl ToFromWasmEvent for PlayerArmorStandManipulateEvent {
             player: consume_player(state, &data.player),
             armor_stand_id: data.armor_stand_id,
             slot: data.slot,
+            hand: pumpkin_util::Hand::Right,
             cancelled: data.cancelled,
         }
     }
@@ -1376,13 +1406,8 @@ impl ToFromWasmEvent for PlayerBucketEntityEvent {
         self.cancelled = data.cancelled;
     }
 
-    fn from_wasm_event(data: Self::Wit, state: &mut PluginHostState) -> Self {
-        Self {
-            player: consume_player(state, &data.player),
-            entity_id: data.entity_id,
-            bucket_item: data.bucket_item,
-            cancelled: data.cancelled,
-        }
+    fn from_wasm_event(_event: Self::Wit, _state: &mut PluginHostState) -> Self {
+        panic!("PlayerBucketEntityEvent comes from the server")
     }
 }
 
@@ -1678,14 +1703,8 @@ impl ToFromWasmEvent for PlayerItemMendEvent {
         self.exp_consumed = data.exp_consumed;
     }
 
-    fn from_wasm_event(data: Self::Wit, state: &mut PluginHostState) -> Self {
-        Self {
-            player: consume_player(state, &data.player),
-            item_name: data.item_name,
-            repair_amount: data.repair_amount,
-            exp_consumed: data.exp_consumed,
-            cancelled: data.cancelled,
-        }
+    fn from_wasm_event(_event: Self::Wit, _state: &mut PluginHostState) -> Self {
+        panic!("PlayerItemMendEvent comes from the server")
     }
 }
 
@@ -1738,13 +1757,8 @@ impl ToFromWasmEvent for PlayerLeashEntityEvent {
         self.cancelled = data.cancelled;
     }
 
-    fn from_wasm_event(data: Self::Wit, state: &mut PluginHostState) -> Self {
-        Self {
-            player: consume_player(state, &data.player),
-            entity_id: data.entity_id,
-            holder_id: data.holder_id,
-            cancelled: data.cancelled,
-        }
+    fn from_wasm_event(_event: Self::Wit, _state: &mut PluginHostState) -> Self {
+        panic!("PlayerLeashEntityEvent comes from the server")
     }
 }
 
@@ -1889,6 +1903,7 @@ impl ToFromWasmEvent for PlayerPortalEvent {
             player: consume_player(state, &data.player),
             from_pos: from_wasm_block_position(data.from_pos),
             to_pos: data.to_pos.map(from_wasm_block_position),
+            transition: None,
             cancelled: data.cancelled,
         }
     }
@@ -1948,12 +1963,8 @@ impl ToFromWasmEvent for PlayerRiptideEvent {
         self.cancelled = data.cancelled;
     }
 
-    fn from_wasm_event(data: Self::Wit, state: &mut PluginHostState) -> Self {
-        Self {
-            player: consume_player(state, &data.player),
-            item_name: data.item_name,
-            cancelled: data.cancelled,
-        }
+    fn from_wasm_event(_event: Self::Wit, _state: &mut PluginHostState) -> Self {
+        panic!("PlayerRiptideEvent comes from the server")
     }
 }
 
@@ -1977,13 +1988,8 @@ impl ToFromWasmEvent for PlayerShearEntityEvent {
         self.cancelled = data.cancelled;
     }
 
-    fn from_wasm_event(data: Self::Wit, state: &mut PluginHostState) -> Self {
-        Self {
-            player: consume_player(state, &data.player),
-            entity_id: data.entity_id,
-            hand: data.hand,
-            cancelled: data.cancelled,
-        }
+    fn from_wasm_event(_event: Self::Wit, _state: &mut PluginHostState) -> Self {
+        panic!("PlayerShearEntityEvent comes from the server")
     }
 }
 
@@ -2036,13 +2042,8 @@ impl ToFromWasmEvent for PlayerSpawnChangeEvent {
         self.new_spawn = data.new_spawn.map(from_wasm_block_position);
     }
 
-    fn from_wasm_event(data: Self::Wit, state: &mut PluginHostState) -> Self {
-        Self {
-            player: consume_player(state, &data.player),
-            new_spawn: data.new_spawn.map(from_wasm_block_position),
-            forced: data.forced,
-            cancelled: data.cancelled,
-        }
+    fn from_wasm_event(_event: Self::Wit, _state: &mut PluginHostState) -> Self {
+        panic!("PlayerSpawnChangeEvent comes from the server")
     }
 }
 
@@ -2067,13 +2068,8 @@ impl ToFromWasmEvent for PlayerStatisticIncrementEvent {
         self.amount = data.amount;
     }
 
-    fn from_wasm_event(data: Self::Wit, state: &mut PluginHostState) -> Self {
-        Self {
-            player: consume_player(state, &data.player),
-            statistic_id: data.statistic_id,
-            amount: data.amount,
-            cancelled: data.cancelled,
-        }
+    fn from_wasm_event(_event: Self::Wit, _state: &mut PluginHostState) -> Self {
+        panic!("PlayerStatisticIncrementEvent comes from the server")
     }
 }
 
@@ -2150,12 +2146,8 @@ impl ToFromWasmEvent for PlayerUnleashEntityEvent {
         self.cancelled = data.cancelled;
     }
 
-    fn from_wasm_event(data: Self::Wit, state: &mut PluginHostState) -> Self {
-        Self {
-            player: consume_player(state, &data.player),
-            entity_id: data.entity_id,
-            cancelled: data.cancelled,
-        }
+    fn from_wasm_event(_event: Self::Wit, _state: &mut PluginHostState) -> Self {
+        panic!("PlayerUnleashEntityEvent comes from the server")
     }
 }
 

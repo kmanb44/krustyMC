@@ -23,6 +23,18 @@ use std::sync::Mutex;
 pub struct AnvilBlock;
 
 impl AnvilBlock {
+    /// The same anvil in the state plugins chose; `None` breaks it.
+    #[must_use]
+    pub fn in_state(state_id: BlockStateId, damage: &str) -> Option<BlockStateId> {
+        let block = match damage {
+            "FULL" => &Block::ANVIL,
+            "CHIPPED" => &Block::CHIPPED_ANVIL,
+            "DAMAGED" => &Block::DAMAGED_ANVIL,
+            _ => return None,
+        };
+        Some(WallTorchLikeProperties::from_state_id(state_id).to_state_id(block))
+    }
+
     #[must_use]
     pub fn damage(state_id: BlockStateId) -> Option<BlockStateId> {
         let block = Block::from_state_id(state_id);

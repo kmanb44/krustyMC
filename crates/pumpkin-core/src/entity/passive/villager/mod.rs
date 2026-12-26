@@ -11,7 +11,7 @@ use pumpkin_data::potion::Effect;
 use pumpkin_data::tag::{Enchantment as EnchantmentTag, Taggable};
 use pumpkin_data::tracked_data;
 use pumpkin_inventory::SimpleInventory;
-use pumpkin_inventory::merchant::merchant_screen_handler::MerchantScreenHandler;
+use pumpkin_inventory::merchant::merchant_screen_handler::{MerchantScreenHandler, TradeTerms};
 use pumpkin_inventory::screen_handler::{
     InventoryPlayer, ScreenHandlerFactory, SharedScreenHandler,
 };
@@ -316,7 +316,15 @@ fn explorer_map_target(
 
 const INVENTORY_SIZE: usize = 8;
 
+/// What a villager's brain decided. Plugins are asked about it, which can't be done from inside the
+/// brain: they read the villager, brain included.
+pub(crate) enum AfterBrain {
+    Career(VillagerProfession, &'static str),
+    Restock(i64),
+}
+
 pub struct VillagerEntity {
+    pub(crate) after_brain: std::sync::Mutex<Vec<AfterBrain>>,
     pub mob_entity: MobEntity,
     pub ageable_data: AgeableData,
     villager_data_finalized: AtomicBool,
@@ -398,6 +406,7 @@ impl VillagerEntity {
             villager_data: std::sync::Mutex::new(villager_data),
             food_level: AtomicI32::new(0),
             xp: AtomicI32::new(0),
+            after_brain: std::sync::Mutex::new(Vec::new()),
             last_restock_time: AtomicI64::new(0),
             last_restock_check_day: AtomicI64::new(0),
             restocks_today: AtomicI32::new(0),
@@ -719,10 +728,28 @@ impl VillagerEntity {
             }
         }
 
-        self.offers
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .extend(new_offers);
+        for offer in new_offers {
+            let index = {
+                let mut offers = self
+                    .offers
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                offers.push(offer);
+                offers.len() - 1
+            };
+            if !crate::plugin::api::events::entity::villager_acquire_trade::may_acquire(
+                self.get_entity(),
+                index,
+            ) {
+                let mut offers = self
+                    .offers
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                if index < offers.len() {
+                    offers.remove(index);
+                }
+            }
+        }
     }
 
     pub fn generate_trades(&self, profession: VillagerProfession, level: i32) {
@@ -803,7 +830,13 @@ impl VillagerEntity {
                 < range * range
     }
 
-    fn complete_trade(&self, offer_index: usize, world: &Arc<World>, player_uuid: Uuid) {
+    fn complete_trade(
+        &self,
+        offer_index: usize,
+        world: &Arc<World>,
+        player_uuid: Uuid,
+        terms: Option<TradeTerms>,
+    ) {
         let (xp_gain, reward_exp) = {
             let mut offers = self
                 .offers
@@ -812,8 +845,9 @@ impl VillagerEntity {
             let Some(offer) = offers.get_mut(offer_index) else {
                 return;
             };
-            offer.uses += 1;
-            (offer.xp, offer.reward_exp)
+            offer.uses += i32::from(terms.is_none_or(|terms| terms.count_use));
+            let reward_exp = terms.map_or(offer.reward_exp, |terms| terms.reward_exp);
+            (offer.xp, reward_exp)
         };
 
         let mut pop_xp = 3 + self.get_random().random_range(0..4);
@@ -954,14 +988,77 @@ impl VillagerEntity {
         self.allowed_to_restock(game_time) && self.needs_to_restock()
     }
 
+    pub(crate) fn run_after_brain(&self) {
+        let decided = std::mem::take(
+            &mut *self
+                .after_brain
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+        );
+        for decision in decided {
+            match decision {
+                AfterBrain::Career(profession, reason) => self.change_career(profession, reason),
+                AfterBrain::Restock(time) => self.restock(time),
+            }
+        }
+    }
+
+    fn change_career(&self, mut profession: VillagerProfession, reason: &str) {
+        let entity = self.get_entity();
+        if let Some(server) = entity.world.load().server.upgrade() {
+            let mut event = crate::plugin::api::events::entity::villager_career_change::VillagerCareerChangeEvent {
+                entity_id: entity.entity_id,
+                profession: profession.to_name().to_string(),
+                reason: reason.to_string(),
+                cancelled: false,
+            };
+            event = server.plugin_manager.fire_blocking(&server, event);
+            if event.cancelled {
+                return;
+            }
+            profession = VillagerProfession::from_name(&event.profession).unwrap_or(profession);
+        }
+        let data = *self
+            .villager_data
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        self.set_villager_data(VillagerData::new(
+            data.type_enum(),
+            profession,
+            data.level.0,
+        ));
+        self.mob_entity.refresh_brain(self);
+    }
+
+    fn may_replenish(&self, index: usize) -> bool {
+        let entity = self.get_entity();
+        let Some(server) = entity.world.load().server.upgrade() else {
+            return true;
+        };
+        let mut event = crate::plugin::api::events::entity::villager_replenish_trade::VillagerReplenishTradeEvent {
+            entity_id: entity.entity_id,
+            restock_quantity: 0,
+            recipe_index: index as i32,
+            cancelled: false,
+        };
+        event = server.plugin_manager.fire_blocking(&server, event);
+        !event.cancelled
+    }
+
     pub fn restock(&self, game_time: i64) {
+        let count = self
+            .offers
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .len();
+        let allowed: Vec<bool> = (0..count).map(|index| self.may_replenish(index)).collect();
         self.update_demand();
         {
             let mut offers = self
                 .offers
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            for offer in offers.iter_mut() {
+            for (offer, _) in offers.iter_mut().zip(&allowed).filter(|(_, ok)| **ok) {
                 offer.reset_uses();
             }
         }
@@ -1276,6 +1373,7 @@ impl ScreenHandlerFactory for VillagerEntity {
             offers,
         );
 
+        handler.merchant = Some(self.get_entity().entity_id);
         self.is_trading.store(true, Ordering::Relaxed);
         *self
             .trading_player
@@ -1316,9 +1414,9 @@ impl ScreenHandlerFactory for VillagerEntity {
             }
         }));
 
-        handler.on_trade = Some(Box::new(move |offer_index| {
+        handler.on_trade = Some(Box::new(move |offer_index, terms| {
             if let Some(villager) = self_weak.upgrade() {
-                villager.complete_trade(offer_index, &world, player_uuid);
+                villager.complete_trade(offer_index, &world, player_uuid, terms);
             }
         }));
 
@@ -1374,14 +1472,16 @@ impl VillagerEntity {
             .swap(false, Ordering::Relaxed)
         {
             self.increase_merchant_career();
-            self.mob_entity.living_entity.add_effect(Effect {
-                effect_type: &StatusEffect::REGENERATION,
-                duration: 200,
-                amplifier: 0,
-                ambient: false,
-                show_particles: true,
-                show_icon: true,
-                blend: false,
+            crate::entity::effect::because("VILLAGER_TRADE", || {
+                self.mob_entity.living_entity.add_effect(Effect {
+                    effect_type: &StatusEffect::REGENERATION,
+                    duration: 200,
+                    amplifier: 0,
+                    ambient: false,
+                    show_particles: true,
+                    show_icon: true,
+                    blend: false,
+                })
             });
         }
 
@@ -1785,7 +1885,8 @@ impl Mob for VillagerEntity {
                 .unwrap_or_else(std::sync::PoisonError::into_inner) =
                 GossipContainer::from_entries(entries);
         }
-        self.mob_entity.request_refresh_brain();
+        // Upstream #5080: the first tick must validate the saved job site against the restored profession.
+        self.mob_entity.refresh_brain(self);
     }
 
     fn get_mob_entity(&self) -> &MobEntity {
@@ -1928,6 +2029,7 @@ impl Mob for VillagerEntity {
 
     fn custom_server_ai_step(&self, _caller: &dyn EntityBase) {
         self.mob_entity.tick_brain(self);
+        self.run_after_brain();
         self.villager_ai_step();
     }
 

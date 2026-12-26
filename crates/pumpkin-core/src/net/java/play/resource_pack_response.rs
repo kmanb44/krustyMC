@@ -29,8 +29,10 @@ impl JavaClient {
             && (result == PlayResourcePackResult::Declined
                 || result == PlayResourcePackResult::DownloadFail)
         {
-            self.try_kick(&TextComponent::text(
-                "You must accept the resource pack to play on this server.",
+            self.try_kick(&TextComponent::translate_cross(
+                translation::java::MULTIPLAYER_REQUIREDTEXTUREPROMPT_DISCONNECT,
+                translation::java::MULTIPLAYER_REQUIREDTEXTUREPROMPT_DISCONNECT,
+                [],
             ));
         }
     }

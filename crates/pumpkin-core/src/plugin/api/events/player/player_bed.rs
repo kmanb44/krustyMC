@@ -12,6 +12,18 @@ pub struct PlayerBedEnterEvent {
 
     /// The position of the bed.
     pub bed_pos: BlockPos,
+
+    /// Set when a plugin forbids it, whatever the problem was.
+    pub denied: bool,
+
+    /// Paper `BedRuleResult` name.
+    pub can_set_spawn: &'static str,
+
+    /// Paper `BedRuleResult` name.
+    pub can_sleep: &'static str,
+
+    /// Why the player cannot sleep, a Bukkit `BedEnterResult` name; such an event starts cancelled.
+    pub problem: Option<&'static str>,
 }
 
 impl PlayerBedEnterEvent {
@@ -20,9 +32,39 @@ impl PlayerBedEnterEvent {
         Self {
             player,
             bed_pos,
+            problem: None,
+            can_sleep: "ALLOWED",
+            can_set_spawn: "ALLOWED",
+            denied: false,
             cancelled: false,
         }
     }
+}
+
+/// An event that occurs when a player cannot sleep in a bed. Cancelling it means nothing happens at all.
+#[cancellable]
+#[derive(Event, Clone)]
+pub struct PlayerBedFailEnterEvent {
+    /// The player who clicked the bed.
+    pub player: Arc<Player>,
+
+    /// The position of the bed.
+    pub bed_pos: BlockPos,
+
+    /// Why, a Bukkit `BedEnterResult` name.
+    pub problem: &'static str,
+
+    /// Paper `BedRuleResult` name.
+    pub can_sleep: &'static str,
+
+    /// Paper `BedRuleResult` name.
+    pub can_set_spawn: &'static str,
+
+    /// Whether the bed explodes; plugins may change it.
+    pub will_explode: bool,
+
+    /// What the player is told; plugins may change it.
+    pub message: Option<pumpkin_util::text::TextComponent>,
 }
 
 /// An event that occurs when a player leaves a bed.

@@ -187,12 +187,18 @@ impl CommandExecutor for ActionExecutor {
                 } else {
                     TimeArgumentType::get(context, "time")?
                 };
+                let now = world
+                    .level_time
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .time_of_day;
+                let skipped = world.skip_time(i64::from(time_count) - now, "COMMAND");
                 let level_time = {
                     let mut guard = world
                         .level_time
                         .lock()
                         .unwrap_or_else(std::sync::PoisonError::into_inner);
-                    guard.set_time(time_count.into());
+                    guard.set_time(now + skipped.unwrap_or(0));
                     guard.clone()
                 };
                 level_time.send_time(world);
@@ -209,12 +215,13 @@ impl CommandExecutor for ActionExecutor {
             }
             Action::Add => {
                 let time_count = TimeArgumentType::get(context, "time")?;
+                let skipped = world.skip_time(time_count.into(), "COMMAND");
                 let (level_time, total_ticks) = {
                     let mut guard = world
                         .level_time
                         .lock()
                         .unwrap_or_else(std::sync::PoisonError::into_inner);
-                    guard.add_time(time_count.into());
+                    guard.add_time(skipped.unwrap_or(0));
                     let total_ticks = guard.time_of_day;
                     (guard.clone(), total_ticks)
                 };

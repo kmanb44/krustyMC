@@ -1,6 +1,6 @@
 use crate::state::PluginHostState;
 use crate::{
-    events::{CleanupEvent, ToFromWasmEvent, from_wasm_block_position, to_wasm_block_position},
+    events::{CleanupEvent, ToFromWasmEvent, to_wasm_block_position},
     pumpkin::plugin::event::{
         RaidFinishEvent as RaidFinishEventData, RaidSpawnWaveEvent as RaidSpawnWaveEventData,
         RaidStopEvent as RaidStopEventData, RaidTriggerEvent as RaidTriggerEventData,
@@ -50,12 +50,8 @@ impl ToFromWasmEvent for RaidSpawnWaveEvent {
         self.cancelled = data.cancelled;
     }
 
-    fn from_wasm_event(data: Self::Wit, _state: &mut PluginHostState) -> Self {
-        Self {
-            wave: data.wave,
-            pos: from_wasm_block_position(data.pos),
-            cancelled: data.cancelled,
-        }
+    fn from_wasm_event(_event: Self::Wit, _state: &mut PluginHostState) -> Self {
+        panic!("RaidSpawnWaveEvent comes from the server")
     }
 }
 
@@ -98,10 +94,7 @@ impl ToFromWasmEvent for RaidTriggerEvent {
         self.cancelled = data.cancelled;
     }
 
-    fn from_wasm_event(data: Self::Wit, _state: &mut PluginHostState) -> Self {
-        Self {
-            pos: from_wasm_block_position(data.pos),
-            cancelled: data.cancelled,
-        }
+    fn from_wasm_event(_event: Self::Wit, _state: &mut PluginHostState) -> Self {
+        panic!("RaidTriggerEvent comes from the server")
     }
 }

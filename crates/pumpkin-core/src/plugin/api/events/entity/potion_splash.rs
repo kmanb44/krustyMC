@@ -13,6 +13,9 @@ pub struct PotionSplashEvent {
     pub potion_item: String,
     /// Affected entity IDs.
     pub affected_entities: Vec<i32>,
+
+    /// How strongly each of `affected_entities` is hit; plugins may change it.
+    pub intensities: Vec<f32>,
 }
 
 impl PotionSplashEvent {
@@ -22,12 +25,14 @@ impl PotionSplashEvent {
         location: BlockPos,
         potion_item: String,
         affected_entities: Vec<i32>,
+        intensities: Vec<f32>,
     ) -> Self {
         Self {
             entity_id,
             location,
             potion_item,
             affected_entities,
+            intensities,
             cancelled: false,
         }
     }

@@ -336,7 +336,7 @@ impl Goal for GhastShootFireballGoal {
                     .explosion_power
                     .store(f32::from(ghast.get_explosion_power()), Ordering::Relaxed);
 
-                world.spawn_entity_non_save(Arc::new(fireball));
+                world.spawn_entity(Arc::new(fireball));
                 self.charge_time = -40;
             }
         } else if self.charge_time > 0 {

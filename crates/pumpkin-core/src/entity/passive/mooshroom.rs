@@ -45,7 +45,6 @@ use crate::entity::{
     shearable::{Shearable, shear_by_player},
 };
 use crate::item::items::bucket::{create_filled_result, fill_bucket_stack};
-use crate::world::loot::{LootContextParameters, generate_loot_from_handle};
 
 const MUTATE_CHANCE: i32 = 1024;
 const SOUND_VOLUME: f32 = 0.4;
@@ -229,7 +228,11 @@ impl MooshroomEntity {
 }
 
 impl Shearable for MooshroomEntity {
-    fn shear(&self, category: SoundCategory, tool: &ItemStack) -> bool {
+    fn shearing_drops(&self, tool: &ItemStack) -> Vec<ItemStack> {
+        crate::entity::shearable::shearing_loot(self, SHEAR_MOOSHROOM_LOOT_TABLE, tool)
+    }
+
+    fn shear(&self, category: SoundCategory, drops: Vec<ItemStack>) -> bool {
         if self.sheared.swap(true, Ordering::Relaxed) {
             return false;
         }
@@ -249,19 +252,8 @@ impl Shearable for MooshroomEntity {
                     1,
                     Particle::Explosion,
                 );
-                let Some(table) = world.get_loot_table(SHEAR_MOOSHROOM_LOOT_TABLE) else {
-                    return;
-                };
-                let params = LootContextParameters {
-                    world: Some(&world),
-                    position: Some(pos),
-                    this_entity: Some(self),
-                    tool: Some(tool.clone()),
-                    ..Default::default()
-                };
                 let drop_pos = Vector3::new(pos.x, entity.get_y(1.0), pos.z);
-                for stack in generate_loot_from_handle(&table, self.get_random().random(), &params)
-                {
+                for stack in drops {
                     for _ in 0..stack.item_count {
                         let item_entity = ItemEntity::new(
                             Entity::new(world.clone(), drop_pos, &EntityType::ITEM),
@@ -446,13 +438,16 @@ impl Mob for MooshroomEntity {
         }
 
         if item == &Item::BUCKET && !self.is_baby() {
+            let Some(milk) = crate::item::items::bucket::ask_milk(player, self.get_entity()) else {
+                return true;
+            };
             self.get_entity().world.load().play_sound_expect(
                 player,
                 Sound::EntityCowMilk,
                 SoundCategory::Players,
                 &player.position(),
             );
-            fill_bucket_stack(item_stack, player, &Item::MILK_BUCKET);
+            fill_bucket_stack(item_stack, player, milk);
             return true;
         }
 

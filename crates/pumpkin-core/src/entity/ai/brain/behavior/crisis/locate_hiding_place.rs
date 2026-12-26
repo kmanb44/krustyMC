@@ -70,7 +70,9 @@ pub fn create(radius: i32, speed_modifier: f32, close_enough_dist: i32) -> OneSh
                 tick.state.erase(types::LOOK_TARGET.id());
                 tick.state.erase(types::BREED_TARGET.id());
                 tick.state.erase(types::INTERACTION_TARGET.id());
-                if let Some(dimension) = Dimension::from_name(tick.world.dimension.minecraft_name) {
+                if let Some(dimension) =
+                    crate::world::dimension_by_name(tick.world.dimension.minecraft_name)
+                {
                     tick.state
                         .set(types::HIDING_PLACE, GlobalPos::new(dimension, pos));
                 }

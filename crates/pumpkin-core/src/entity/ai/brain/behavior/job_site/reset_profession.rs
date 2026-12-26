@@ -4,7 +4,7 @@ use pumpkin_data::villager::VillagerProfession;
 
 use super::super::super::memory::{MemoryStatus, types};
 use super::super::OneShot;
-use crate::entity::passive::villager::{VillagerData, VillagerEntity};
+use crate::entity::passive::villager::{AfterBrain, VillagerEntity};
 
 #[must_use]
 pub fn create() -> OneShot {
@@ -23,12 +23,11 @@ pub fn create() -> OneShot {
             let can_be_fired =
                 profession != VillagerProfession::None && profession != VillagerProfession::Nitwit;
             if can_be_fired && villager.xp.load(Ordering::Relaxed) == 0 && data.level.0 <= 1 {
-                villager.set_villager_data(VillagerData::new(
-                    data.type_enum(),
-                    VillagerProfession::None,
-                    data.level.0,
-                ));
-                tick.mob.get_mob_entity().request_refresh_brain();
+                villager
+                    .after_brain
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .push(AfterBrain::Career(VillagerProfession::None, "LOSING_JOB"));
                 true
             } else {
                 false

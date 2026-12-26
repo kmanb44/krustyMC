@@ -18,8 +18,10 @@ use crate::entity::EntityBase;
 use crate::entity::mob::raider::create_ominous_banner;
 use crate::entity::player::Player;
 use crate::entity::r#type::from_type;
+use crate::plugin::api::events::small::{Small, SmallEvent};
 use crate::world::World;
 use crate::world::bossbar::{Bossbar, BossbarColor, BossbarDivisions};
+use pumpkin_world::poi::SectionPos;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RaidStatus {
@@ -326,6 +328,68 @@ impl Raid {
         set
     }
 
+    /// The raid as plugins see it, with the entities or the reason that go with the event.
+    pub fn describe(&self, kind: Small, details: String) -> SmallEvent {
+        SmallEvent {
+            other: Some(self.id),
+            block_pos: self.center,
+            text: details,
+            name: format!("{:?}", self.status).to_uppercase(),
+            value: self.raid_omen_level,
+            second_value: self.groups_spawned,
+            number: f64::from(self.total_health),
+            second_number: self.ticks_active as f64,
+            flag: self.started,
+            ..SmallEvent::new(kind)
+        }
+    }
+
+    /// Tells plugins once this tick is done: a raid may be locked while it ticks.
+    fn tell(&self, world: &World, kind: Small, details: impl FnOnce() -> String) {
+        if kind.is_wanted() {
+            world.small_news.push(self.describe(kind, details()));
+        }
+    }
+
+    fn stop_because(&mut self, world: &World, reason: &str) {
+        self.stop(world);
+        self.tell(world, Small::RaidStop, || reason.to_string());
+    }
+
+    /// Vanilla `moveRaidCenterToNearbyVillageSection`; whether there is a village left.
+    fn find_village(&mut self, world: &World) -> bool {
+        if world.is_village(&self.center) {
+            return true;
+        }
+        let section = SectionPos::of(&self.center);
+        let mut nearest: Option<(i64, BlockPos)> = None;
+        for x in -2..=2 {
+            for y in -2..=2 {
+                for z in -2..=2 {
+                    let middle = BlockPos::new(
+                        (section.x + x) * 16 + 8,
+                        (section.y + y) * 16 + 8,
+                        (section.z + z) * 16 + 8,
+                    );
+                    let (dx, dy, dz) = (
+                        i64::from(middle.0.x - self.center.0.x),
+                        i64::from(middle.0.y - self.center.0.y),
+                        i64::from(middle.0.z - self.center.0.z),
+                    );
+                    let distance = dx * dx + dy * dy + dz * dz;
+                    if nearest.is_none_or(|(best, _)| distance < best) && world.is_village(&middle)
+                    {
+                        nearest = Some((distance, middle));
+                    }
+                }
+            }
+        }
+        if let Some((_, middle)) = nearest {
+            self.center = middle;
+        }
+        nearest.is_some()
+    }
+
     pub fn stop(&mut self, world: &World) {
         self.active = false;
         self.status = RaidStatus::Stopped;
@@ -498,7 +562,11 @@ impl Raid {
                 }
 
                 self.join_raid(group_number, uuid, &entity_base);
-                world.spawn_entity_non_save(entity_base.clone());
+                world.spawn_creature(
+                    entity_base.clone(),
+                    crate::plugin::api::events::entity::creature_spawn::CreatureSpawnReason::Raid,
+                    None,
+                );
 
                 if *raider_type.entity_type() == EntityType::RAVAGER {
                     let mut riding_type: Option<&'static EntityType> = None;
@@ -522,7 +590,7 @@ impl Raid {
                             raider.apply_raid_buffs(self, group_number, false);
                         }
                         self.join_raid(group_number, rider_uuid, &rider_base);
-                        world.spawn_entity_non_save(rider_base.clone());
+                        world.spawn_creature(rider_base.clone(), crate::plugin::api::events::entity::creature_spawn::CreatureSpawnReason::Raid, None);
                         entity_base
                             .get_entity()
                             .add_passenger(entity_base.clone(), rider_base);
@@ -534,6 +602,21 @@ impl Raid {
         self.wave_spawn_pos = None;
         self.groups_spawned += 1;
         self.update_bossbar(world);
+        self.tell(world, Small::RaidWave, || {
+            // The leader comes first.
+            let leader = self.group_to_leader_map.get(&group_number);
+            let others = self
+                .group_raider_map
+                .get(&group_number)
+                .into_iter()
+                .flatten();
+            let raiders: Vec<_> = leader
+                .into_iter()
+                .chain(others.filter(|raider| Some(*raider) != leader))
+                .map(Uuid::to_string)
+                .collect();
+            raiders.join(",")
+        });
     }
 
     /// Vanilla `Raid.joinRaid` for a raider that is, or is about to be, in the world.
@@ -747,7 +830,7 @@ impl Raid {
             let was_active = self.active;
             self.active = self.are_raid_entity_chunks_loaded(world);
             if world.level_info.load().difficulty == Difficulty::Peaceful {
-                self.stop(world);
+                self.stop_because(world, "PEACE");
                 return;
             }
             if was_active && !self.active {
@@ -763,9 +846,19 @@ impl Raid {
                 self.restoring_entities = false;
             }
 
+            if !self.find_village(world) {
+                if self.groups_spawned > 0 {
+                    self.status = RaidStatus::Loss;
+                    self.tell(world, Small::RaidFinish, String::new);
+                } else {
+                    self.stop_because(world, "NOT_IN_VILLAGE");
+                }
+                return;
+            }
+
             self.ticks_active += 1;
             if self.ticks_active >= 48000 {
-                self.stop(world);
+                self.stop_because(world, "TIMEOUT");
                 return;
             }
 
@@ -823,6 +916,14 @@ impl Raid {
                     self.post_raid_ticks += 1;
                 } else {
                     self.status = RaidStatus::Victory;
+                    self.tell(world, Small::RaidFinish, || {
+                        let heroes: Vec<_> = self
+                            .heroes_of_the_village
+                            .iter()
+                            .map(Uuid::to_string)
+                            .collect();
+                        heroes.join(",")
+                    });
                     let effect = Effect {
                         effect_type: &StatusEffect::HERO_OF_THE_VILLAGE,
                         duration: 48000,
@@ -851,7 +952,7 @@ impl Raid {
         } else if self.is_over() {
             self.celebration_ticks += 1;
             if self.celebration_ticks >= 600 {
-                self.stop(world);
+                self.stop_because(world, "FINISHED");
                 return;
             }
 
@@ -979,7 +1080,6 @@ impl Raids {
             (r.is_active() && dist <= Raid::VALID_RAID_RADIUS_SQR).then_some(id)
         });
 
-        // TODO: fire the cancellable `RaidTriggerEvent` before the callers take the raids lock.
         let id = existing_id.unwrap_or_else(|| {
             self.next_id += 1;
             let id = self.next_id;

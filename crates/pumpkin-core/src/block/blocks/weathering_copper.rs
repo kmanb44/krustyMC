@@ -972,7 +972,7 @@ impl BlockBehaviour for CopperGolemStatueBlock {
                 if let Some(copper_golem) = golem.cast_any().downcast_ref::<CopperGolemEntity>() {
                     copper_golem.play_spawn_sound();
                 }
-                args.world.spawn_entity(golem);
+                args.world.spawn_creature(golem, crate::plugin::api::events::entity::creature_spawn::CreatureSpawnReason::Metamorphosis, None);
 
                 if args.player.gamemode.load() != GameMode::Creative {
                     let _ = args.item_stack.damage_item(1);

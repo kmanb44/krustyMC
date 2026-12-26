@@ -133,7 +133,8 @@ impl FireBlockBase {
 
             // Apply fire ticks
             if base_entity.fire_ticks.load(Ordering::Relaxed) >= 0 {
-                args.entity.set_on_fire_for(8.0);
+                args.entity
+                    .ignite(8.0, Some(crate::entity::Igniter::Block(*args.position)));
             }
 
             // Regular fire vs soul fire damage

@@ -144,19 +144,21 @@ impl EntityBase for TNTEntity {
         );
 
         if fuse == 0 {
-            entity.remove();
             let world = entity.world.load_full();
             if world.level_info.load().game_rules.tnt_explodes {
                 // Vanilla `PrimedTnt.explode`: `getY(0.0625)`.
                 let pos = entity.pos.load();
                 let y = f64::from(entity.entity_type.dimension[1]).mul_add(0.0625, pos.y);
-                world.explode_from(
+                world.explode_primed(
                     caller,
                     Vector3::new(pos.x, y, pos.z),
                     self.power.load(),
+                    false,
                     crate::world::ExplosionInteraction::Tnt,
                 );
             }
+            // After the explosion: plugins asked about it still find it.
+            entity.remove();
         } else {
             entity.update_fluid_state(caller);
         }

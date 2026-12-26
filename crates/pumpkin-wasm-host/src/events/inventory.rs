@@ -124,11 +124,26 @@ impl ToFromWasmEvent for FurnaceSmeltEvent {
         }
     }
 
+    fn apply_wasm_event(&mut self, event: Self::Wit, state: &mut PluginHostState) {
+        let returned = Self::from_wasm_event(event, state);
+        *self = Self {
+            world: self.world.clone(),
+            source: self.source.clone(),
+            result: self.result.clone(),
+            recipe_id: self.recipe_id.clone(),
+            ..returned
+        };
+    }
+
     fn from_wasm_event(data: Self::Wit, _state: &mut PluginHostState) -> Self {
         Self {
             block_pos: from_wasm_block_position(data.block_pos),
             source_item: data.source_item,
             result_item: data.result_item,
+            world: None,
+            source: pumpkin_data::item_stack::ItemStack::EMPTY.clone(),
+            result: pumpkin_data::item_stack::ItemStack::EMPTY.clone(),
+            recipe_id: String::new(),
             cancelled: data.cancelled,
         }
     }
@@ -145,12 +160,14 @@ impl ToFromWasmEvent for BrewEvent {
         }
     }
 
-    fn from_wasm_event(data: Self::Wit, _state: &mut PluginHostState) -> Self {
-        Self {
-            block_pos: from_wasm_block_position(data.block_pos),
-            fuel_level: data.fuel_level,
-            cancelled: data.cancelled,
-        }
+    fn apply_wasm_event(&mut self, data: Self::Wit, _state: &mut PluginHostState) {
+        self.block_pos = from_wasm_block_position(data.block_pos);
+        self.fuel_level = data.fuel_level;
+        self.cancelled = data.cancelled;
+    }
+
+    fn from_wasm_event(_event: Self::Wit, _state: &mut PluginHostState) -> Self {
+        panic!("BrewEvent comes from the server")
     }
 }
 
@@ -165,12 +182,14 @@ impl ToFromWasmEvent for BrewingStandFuelEvent {
         }
     }
 
-    fn from_wasm_event(data: Self::Wit, _state: &mut PluginHostState) -> Self {
-        Self {
-            block_pos: from_wasm_block_position(data.block_pos),
-            fuel_power: data.fuel_power,
-            cancelled: data.cancelled,
-        }
+    fn apply_wasm_event(&mut self, data: Self::Wit, _state: &mut PluginHostState) {
+        self.block_pos = from_wasm_block_position(data.block_pos);
+        self.fuel_power = data.fuel_power;
+        self.cancelled = data.cancelled;
+    }
+
+    fn from_wasm_event(_event: Self::Wit, _state: &mut PluginHostState) -> Self {
+        panic!("BrewingStandFuelEvent comes from the server")
     }
 }
 
@@ -186,13 +205,15 @@ impl ToFromWasmEvent for FurnaceBurnEvent {
         }
     }
 
-    fn from_wasm_event(data: Self::Wit, _state: &mut PluginHostState) -> Self {
-        Self {
-            block_pos: from_wasm_block_position(data.block_pos),
-            fuel_item: data.fuel_item,
-            burn_time: data.burn_time,
-            cancelled: data.cancelled,
-        }
+    fn apply_wasm_event(&mut self, data: Self::Wit, _state: &mut PluginHostState) {
+        self.block_pos = from_wasm_block_position(data.block_pos);
+        self.fuel_item = data.fuel_item;
+        self.burn_time = data.burn_time;
+        self.cancelled = data.cancelled;
+    }
+
+    fn from_wasm_event(_event: Self::Wit, _state: &mut PluginHostState) -> Self {
+        panic!("FurnaceBurnEvent comes from the server")
     }
 }
 
@@ -236,13 +257,15 @@ impl ToFromWasmEvent for FurnaceStartSmeltEvent {
         }
     }
 
-    fn from_wasm_event(data: Self::Wit, _state: &mut PluginHostState) -> Self {
-        Self {
-            block_pos: from_wasm_block_position(data.block_pos),
-            source_item: data.source_item,
-            cooking_time: data.cooking_time,
-            cancelled: data.cancelled,
-        }
+    fn apply_wasm_event(&mut self, data: Self::Wit, _state: &mut PluginHostState) {
+        self.block_pos = from_wasm_block_position(data.block_pos);
+        self.source_item = data.source_item;
+        self.cooking_time = data.cooking_time;
+        self.cancelled = data.cancelled;
+    }
+
+    fn from_wasm_event(_event: Self::Wit, _state: &mut PluginHostState) -> Self {
+        panic!("FurnaceStartSmeltEvent comes from the server")
     }
 }
 
@@ -257,12 +280,14 @@ impl ToFromWasmEvent for HopperInventorySearchEvent {
         }
     }
 
-    fn from_wasm_event(data: Self::Wit, _state: &mut PluginHostState) -> Self {
-        Self {
-            block_pos: from_wasm_block_position(data.block_pos),
-            search_pos: from_wasm_block_position(data.search_pos),
-            cancelled: data.cancelled,
-        }
+    fn apply_wasm_event(&mut self, data: Self::Wit, _state: &mut PluginHostState) {
+        self.block_pos = from_wasm_block_position(data.block_pos);
+        self.search_pos = from_wasm_block_position(data.search_pos);
+        self.cancelled = data.cancelled;
+    }
+
+    fn from_wasm_event(_event: Self::Wit, _state: &mut PluginHostState) -> Self {
+        panic!("HopperInventorySearchEvent comes from the server")
     }
 }
 

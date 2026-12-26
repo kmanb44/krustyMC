@@ -393,7 +393,7 @@ impl AbstractHorse for LlamaEntity {
 
         let living = &self.mob_entity.living_entity;
         if living.health.load() < living.get_max_health() && heal > 0.0 {
-            living.heal(heal);
+            living.heal_because(heal, "EATING");
             item_used = true;
         }
 

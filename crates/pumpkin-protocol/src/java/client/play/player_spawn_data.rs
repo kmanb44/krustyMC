@@ -49,6 +49,19 @@ pub(super) fn read_game_modes(
     }
 }
 
+/// The name of the dimension's type. Worlds added by plugins have a name of their own.
+pub(crate) fn type_name(dimension: &Dimension) -> &'static str {
+    [
+        &Dimension::OVERWORLD,
+        &Dimension::OVERWORLD_CAVES,
+        &Dimension::THE_NETHER,
+        &Dimension::THE_END,
+    ]
+    .into_iter()
+    .find(|kind| *kind == dimension)
+    .map_or(dimension.minecraft_name, |kind| kind.minecraft_name)
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PlayerSpawnData {
     /// The Dimension for the current dimension's properties (lighting, sky color).
@@ -105,7 +118,7 @@ impl PlayerSpawnData {
         if version >= &JavaMinecraftVersion::V_1_20_5 {
             write.write_var_int(&VarInt(self.dimension.id as i32))?;
         } else if version >= &JavaMinecraftVersion::V_1_16 {
-            write.write_string(self.dimension.minecraft_name)?;
+            write.write_string(type_name(&self.dimension))?;
         } else if version >= &JavaMinecraftVersion::V_1_9 {
             write.write_i32_be(self.dimension.id as i32)?;
         } else {

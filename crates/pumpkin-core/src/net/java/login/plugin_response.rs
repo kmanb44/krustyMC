@@ -26,8 +26,14 @@ impl PendingConnection {
                     self.gameprofile = Some(profile.clone());
                     self.address = new_address;
                     if !Self::evict_previous_session(server, &profile).await {
-                        self.kick(TextComponent::text(
-                            "Your previous session is still closing, please try again",
+                        self.kick(TextComponent::translate_cross(
+                            translation::java::DISCONNECT_LOGINFAILEDINFO,
+                            translation::bedrock::DISCONNECT_LOGINFAILEDINFO,
+                            [TextComponent::translate_cross(
+                                translation::java::MULTIPLAYER_DISCONNECT_DUPLICATE_LOGIN,
+                                translation::java::MULTIPLAYER_DISCONNECT_DUPLICATE_LOGIN,
+                                [],
+                            )],
                         ))
                         .await;
                         return Some(PacketHandlerResult::Stop);
@@ -35,7 +41,12 @@ impl PendingConnection {
                     self.finish_login(server, &profile).await
                 }
                 Err(error) => {
-                    self.kick(TextComponent::text(error.to_string())).await;
+                    self.kick(TextComponent::translate_cross(
+                        translation::java::DISCONNECT_LOGINFAILEDINFO,
+                        translation::bedrock::DISCONNECT_LOGINFAILEDINFO,
+                        [TextComponent::text(error.to_string())],
+                    ))
+                    .await;
                     Some(PacketHandlerResult::Stop)
                 }
             }
@@ -50,8 +61,14 @@ impl PendingConnection {
                     self.gameprofile = Some(profile.clone());
                     self.address = new_address;
                     if !Self::evict_previous_session(server, &profile).await {
-                        self.kick(TextComponent::text(
-                            "Your previous session is still closing, please try again",
+                        self.kick(TextComponent::translate_cross(
+                            translation::java::DISCONNECT_LOGINFAILEDINFO,
+                            translation::bedrock::DISCONNECT_LOGINFAILEDINFO,
+                            [TextComponent::translate_cross(
+                                translation::java::MULTIPLAYER_DISCONNECT_DUPLICATE_LOGIN,
+                                translation::java::MULTIPLAYER_DISCONNECT_DUPLICATE_LOGIN,
+                                [],
+                            )],
                         ))
                         .await;
                         return Some(PacketHandlerResult::Stop);
@@ -59,7 +76,12 @@ impl PendingConnection {
                     self.finish_login(server, &profile).await
                 }
                 Err(error) => {
-                    self.kick(TextComponent::text(error.to_string())).await;
+                    self.kick(TextComponent::translate_cross(
+                        translation::java::DISCONNECT_LOGINFAILEDINFO,
+                        translation::bedrock::DISCONNECT_LOGINFAILEDINFO,
+                        [TextComponent::text(error.to_string())],
+                    ))
+                    .await;
                     Some(PacketHandlerResult::Stop)
                 }
             }
@@ -89,7 +111,11 @@ impl PendingConnection {
         );
         old_player.kick(
             crate::DisconnectReason::Kicked,
-            &TextComponent::text("Logged in from another location"),
+            &TextComponent::translate_cross(
+                translation::java::MULTIPLAYER_DISCONNECT_DUPLICATE_LOGIN,
+                translation::java::MULTIPLAYER_DISCONNECT_DUPLICATE_LOGIN,
+                [],
+            ),
         );
         let deadline = tokio::time::Instant::now() + Self::SESSION_EVICTION_TIMEOUT;
         while server.get_player_by_uuid(profile.id).is_some() {

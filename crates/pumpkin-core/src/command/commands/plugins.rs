@@ -20,10 +20,13 @@ impl CommandExecutor for PluginsExecutor {
         let plugins = server_arc.plugin_manager.active_plugins();
 
         let message_text = if plugins.is_empty() {
-            TextComponent::text("No plugins are loaded on the server.").color_named(NamedColor::Red)
+            TextComponent::pumpkin("commands.plugins.none", []).color_named(NamedColor::Red)
         } else {
-            let mut base_message = TextComponent::text(format!("Plugins ({}): ", plugins.len()))
-                .color_named(NamedColor::White);
+            let mut base_message = TextComponent::pumpkin(
+                "commands.plugins.list",
+                [TextComponent::text(plugins.len().to_string())],
+            )
+            .color_named(NamedColor::White);
 
             for (i, plugin) in plugins.iter().enumerate() {
                 let name = &plugin.name;
@@ -31,13 +34,18 @@ impl CommandExecutor for PluginsExecutor {
                 let author_text = plugin.authors.join(", ");
                 let description = &plugin.description;
 
-                let hover_text = format!(
-                    "Version: {version}\nAuthors: {author_text}\nDescription: {description}"
+                let hover_text = TextComponent::pumpkin(
+                    "commands.plugins.details",
+                    [
+                        TextComponent::text(version.to_string()),
+                        TextComponent::text(author_text),
+                        TextComponent::text(description.clone()),
+                    ],
                 );
 
                 let plugin_component = TextComponent::text(name.clone())
                     .color_named(NamedColor::Green)
-                    .hover_event(HoverEvent::show_text(TextComponent::text(hover_text)));
+                    .hover_event(HoverEvent::show_text(hover_text));
 
                 if i > 0 {
                     base_message = base_message

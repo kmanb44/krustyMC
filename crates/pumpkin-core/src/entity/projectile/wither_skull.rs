@@ -25,10 +25,11 @@ pub struct WitherSkullEntity {
 
 impl WitherSkullEntity {
     fn explode(&self) {
-        self.get_entity().world.load().explode_from(
+        self.get_entity().world.load().explode_primed(
             self,
             self.get_entity().pos.load(),
             1.0,
+            false,
             ExplosionInteraction::Mob,
         );
     }
@@ -179,7 +180,7 @@ impl EntityBase for WitherSkullEntity {
                             DamageType::WITHER_SKULL,
                         );
                     } else {
-                        living_owner.heal(5.0);
+                        living_owner.heal_because(5.0, "WITHER");
                     }
                 }
                 hurt
@@ -207,9 +208,13 @@ impl EntityBase for WitherSkullEntity {
                 };
                 let effect_source: &dyn EntityBase = owner.as_deref().unwrap_or(self);
                 if let Some(player) = entity.get_player() {
-                    player.add_effect_with_source(effect, effect_source);
+                    crate::entity::effect::because("ATTACK", || {
+                        player.add_effect_with_source(effect, effect_source)
+                    });
                 } else {
-                    living.add_effect_with_source(effect, Some(effect_source));
+                    crate::entity::effect::because("ATTACK", || {
+                        living.add_effect_with_source(effect, Some(effect_source))
+                    });
                 }
             }
         }

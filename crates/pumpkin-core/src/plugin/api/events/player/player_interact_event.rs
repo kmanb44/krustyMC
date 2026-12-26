@@ -33,6 +33,9 @@ pub struct PlayerInteractEvent {
 
     /// The block that was interacted with.
     pub block: &'static Block,
+
+    /// Whether the item in the hand may be used; `None` leaves it to the click itself, which cancelling refuses.
+    pub use_item: Option<bool>,
 }
 
 impl PlayerInteractEvent {
@@ -52,6 +55,7 @@ impl PlayerInteractEvent {
             clicked_pos,
             clicked_face,
             hand,
+            use_item: None,
             cancelled: false,
         }
     }

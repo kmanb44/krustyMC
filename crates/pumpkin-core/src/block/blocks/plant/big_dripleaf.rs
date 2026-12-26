@@ -93,6 +93,7 @@ impl BlockBehaviour for BigDripleafBlock {
         if props.tilt == Tilt::None
             && can_entity_tilt(args.position, args.entity)
             && !block_receives_redstone_power(args.world, args.position)
+            && args.world.may_step(args.entity, args.position)
         {
             set_tilt_and_schedule_tick(
                 args.state.id,

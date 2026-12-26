@@ -375,21 +375,33 @@ impl Goal for UseSpellGoal {
         if self.warmup != 0 {
             return;
         }
+        let spell = if matches!(self.spell, Spell::Mirror) {
+            "DISAPPEAR"
+        } else {
+            "BLINDNESS"
+        };
+        if !crate::entity::mob::evoker::may_cast(mob.get_entity(), spell) {
+            return;
+        }
         match self.spell {
             Spell::Mirror => {
                 // The Java client renders and moves the four images of the invisible entity.
-                mob.get_mob_entity()
-                    .living_entity
-                    .add_effect(spell_effect(&StatusEffect::INVISIBILITY, 1200));
+                crate::entity::effect::because("ILLUSION", || {
+                    mob.get_mob_entity()
+                        .living_entity
+                        .add_effect(spell_effect(&StatusEffect::INVISIBILITY, 1200))
+                });
             }
             Spell::Blindness { .. } => {
                 if let Some(target) = mob.get_mob_entity().get_target()
                     && let Some(living) = target.get_living_entity()
                 {
-                    living.add_effect_with_source(
-                        spell_effect(&StatusEffect::BLINDNESS, 400),
-                        Some(mob),
-                    );
+                    crate::entity::effect::because("ILLUSION", || {
+                        living.add_effect_with_source(
+                            spell_effect(&StatusEffect::BLINDNESS, 400),
+                            Some(mob),
+                        )
+                    });
                 }
             }
         }

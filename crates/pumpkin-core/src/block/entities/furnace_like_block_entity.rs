@@ -41,7 +41,7 @@ pub trait CookingBlockEntityBase:
 
     fn is_burning(&self) -> bool;
     fn can_accept_recipe_output(&self, recipe: Option<&CookingRecipe>, max_count: u8) -> bool;
-    fn craft_recipe(&self, recipe: Option<&CookingRecipe>) -> bool;
+    fn craft_recipe(&self, recipe: &CookingRecipe, result: &ItemStack) -> bool;
 }
 
 #[macro_export]
@@ -128,7 +128,7 @@ macro_rules! impl_cooking_block_entity_base {
                 let mut total_xp: f32 = 0.0;
                 for (recipe_id, count) in recipes.iter() {
                     // Look up the recipe's XP value
-                    if let Some(xp) = pumpkin_data::recipes::get_recipe_experience(recipe_id) {
+                    if let Some(xp) = $crate::server::recipe::cooking_experience(recipe_id) {
                         total_xp += xp * (*count as f32);
                     }
                 }
@@ -168,47 +168,40 @@ macro_rules! impl_cooking_block_entity_base {
                 }
                 false
             }
-            fn craft_recipe(&self, recipe: Option<&pumpkin_data::recipes::CookingRecipe>) -> bool {
-                let can_accept_output =
-                    self.can_accept_recipe_output(recipe, self.get_max_count_per_stack());
-                if let Some(recipe) = recipe {
-                    if can_accept_output {
-                        let Ok(mut items) = self.items.try_write() else {
-                            return false;
-                        };
-                        let Some(output_item) = pumpkin_data::item::Item::from_registry_key(
-                            recipe
-                                .result
-                                .id
-                                .strip_prefix("minecraft:")
-                                .unwrap_or(&recipe.result.id),
-                        ) else {
-                            return false;
-                        };
-                        let output_item_stack = ItemStack::new(recipe.result.count, output_item);
-
-                        if items[2].are_equal(ItemStack::EMPTY) {
-                            items[2] = output_item_stack;
-                        } else if items[2].are_items_and_components_equal(&output_item_stack) {
-                            items[2].increment(1);
-                        }
-
-                        // Track recipe usage for XP calculation (vanilla RecipesUsed format)
-                        self.add_recipe_used(recipe);
-
-                        if items[0].item.id == pumpkin_data::item::Item::WET_SPONGE.id
-                            && !items[1].is_empty()
-                            && items[1].item.id == pumpkin_data::item::Item::BUCKET.id
-                        {
-                            items[1] = ItemStack::new(1, &pumpkin_data::item::Item::WATER_BUCKET);
-                        }
-
-                        items[0].decrement(1);
-                        return true;
-                    }
+            fn craft_recipe(
+                &self,
+                recipe: &pumpkin_data::recipes::CookingRecipe,
+                result: &ItemStack,
+            ) -> bool {
+                let Ok(mut items) = self.items.try_write() else {
+                    return false;
+                };
+                if items[0].is_empty() || result.is_empty() {
+                    return false;
+                }
+                if items[2].is_empty() {
+                    items[2] = result.clone();
+                } else if items[2].are_items_and_components_equal(result)
+                    && u32::from(items[2].item_count) + u32::from(result.item_count)
+                        <= u32::from(items[2].get_max_stack_size())
+                {
+                    items[2].increment(result.item_count);
+                } else {
+                    return false;
                 }
 
-                false
+                // Track recipe usage for XP calculation (vanilla RecipesUsed format)
+                self.add_recipe_used(recipe);
+
+                if items[0].item.id == pumpkin_data::item::Item::WET_SPONGE.id
+                    && !items[1].is_empty()
+                    && items[1].item.id == pumpkin_data::item::Item::BUCKET.id
+                {
+                    items[1] = ItemStack::new(1, &pumpkin_data::item::Item::WATER_BUCKET);
+                }
+
+                items[0].decrement(1);
+                true
             }
         }
     };
@@ -419,10 +412,9 @@ macro_rules! impl_inventory_for_cooking {
             /// Vanilla `AbstractFurnaceBlockEntity.setItem`: a different input item restarts cooking.
             fn on_stack_set(&self, slot: usize, is_same_item: bool, stack: &ItemStack) {
                 if slot == 0 && !is_same_item {
-                    if let Some(recipe) = pumpkin_data::recipes::get_cooking_recipe_with_ingredient(
-                        stack.item,
-                        $recipe_kind,
-                    ) {
+                    if let Some(recipe) =
+                        $crate::server::recipe::cooking_recipe(stack.item, $recipe_kind)
+                    {
                         self.set_cooking_total_time(recipe.cookingtime as u16);
                     } else {
                         self.set_cooking_total_time(0);
@@ -477,7 +469,7 @@ macro_rules! impl_block_entity_for_cooking {
 
                 let is_top_items_empty = top_item.is_empty();
 
-                let furnace_recipe = pumpkin_data::recipes::get_cooking_recipe_with_ingredient(
+                let furnace_recipe = $crate::server::recipe::cooking_recipe(
                     top_item.item,
                     $recipe_kind,
                 );
@@ -501,6 +493,7 @@ macro_rules! impl_block_entity_for_cooking {
                         let mut burn_cancelled = false;
                         if let Some(server) = world.server.upgrade() {
                             let mut burn_event = $crate::plugin::api::events::inventory::furnace_burn::FurnaceBurnEvent::new(
+                                world.clone(),
                                 self.position,
                                 bottom_item.item.registry_key.to_string(),
                                 adjusted_fuel_ticks as u32,
@@ -551,8 +544,12 @@ macro_rules! impl_block_entity_for_cooking {
                     if self.is_burning() && can_accept_output {
                         let mut start_cancelled = false;
                         if self.get_cooking_time_spent() == 0 {
+                            if let Some(recipe) = furnace_recipe {
+                                self.set_cooking_total_time(recipe.cookingtime as u16);
+                            }
                             if let Some(server) = world.server.upgrade() {
                                 let mut start_event = $crate::plugin::api::events::inventory::furnace_start_smelt::FurnaceStartSmeltEvent::new(
+                                    world.clone(),
                                     self.position,
                                     top_item.item.registry_key.to_string(),
                                     self.get_cooking_total_time() as u32,
@@ -575,20 +572,31 @@ macro_rules! impl_block_entity_for_cooking {
                                     self.set_cooking_total_time(cooking_total_time as u16);
 
                                     let mut smelt_cancelled = false;
+                                    let mut result = pumpkin_data::item::Item::from_registry_key(
+                                        cooking_recipe
+                                            .result
+                                            .id
+                                            .strip_prefix("minecraft:")
+                                            .unwrap_or(cooking_recipe.result.id),
+                                    )
+                                    .map_or_else(
+                                        || ItemStack::EMPTY.clone(),
+                                        |item| ItemStack::new(cooking_recipe.result.count, item),
+                                    );
                                     if let Some(server) = world.server.upgrade() {
                                         let mut smelt_event = $crate::plugin::api::events::inventory::furnace_smelt::FurnaceSmeltEvent::new(
                                             self.position,
-                                            top_item.item.registry_key.to_string(),
-                                            cooking_recipe.result.id.to_string(),
+                                            world.clone(),
+                                            top_item.clone(),
+                                            result.clone(),
+                                            cooking_recipe.recipe_id.to_string(),
                                         );
                                         smelt_event = server.plugin_manager.fire_blocking(&server, smelt_event);
-                                        if smelt_event.cancelled {
-                                            smelt_cancelled = true;
-                                        }
+                                        smelt_cancelled = smelt_event.cancelled;
+                                        result = smelt_event.result;
                                     }
                                     if !smelt_cancelled {
-                                        self.craft_recipe(Some(cooking_recipe));
-                                        is_dirty = true;
+                                        is_dirty |= self.craft_recipe(cooking_recipe, &result);
                                     }
                                 }
                             }

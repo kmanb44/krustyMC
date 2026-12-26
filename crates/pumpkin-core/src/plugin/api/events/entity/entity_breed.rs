@@ -15,6 +15,9 @@ pub struct EntityBreedEvent {
 
     /// Experience the parents drop. Modifiable.
     pub experience: i32,
+
+    /// The player who made them breed.
+    pub breeder: Option<uuid::Uuid>,
 }
 
 impl EntityBreedEvent {
@@ -25,6 +28,7 @@ impl EntityBreedEvent {
             mother_id,
             child_id,
             experience,
+            breeder: None,
             cancelled: false,
         }
     }

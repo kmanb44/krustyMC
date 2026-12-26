@@ -16,6 +16,9 @@ pub struct EntityKnockbackByEntityEvent {
     pub y: f64,
     /// Z velocity change.
     pub z: f64,
+
+    /// Why, as `EntityKnockbackEvent.KnockbackCause` calls it.
+    pub cause: &'static str,
 }
 
 impl EntityKnockbackByEntityEvent {
@@ -28,6 +31,7 @@ impl EntityKnockbackByEntityEvent {
             x,
             y,
             z,
+            cause: "ENTITY_ATTACK",
             cancelled: false,
         }
     }

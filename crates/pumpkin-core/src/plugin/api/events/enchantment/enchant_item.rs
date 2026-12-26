@@ -1,6 +1,7 @@
 use pumpkin_data::Enchantment;
 use pumpkin_data::item_stack::ItemStack;
 use pumpkin_macros::{Event, cancellable};
+use pumpkin_util::math::position::BlockPos;
 use std::sync::Arc;
 
 use crate::entity::player::Player;
@@ -23,6 +24,12 @@ pub struct EnchantItemEvent {
 
     /// The list of enchantments and levels to apply.
     pub enchantments_to_add: Vec<(&'static Enchantment, i32)>,
+
+    /// Where the enchanting table is.
+    pub table: Option<BlockPos>,
+
+    /// What the table showed for this option.
+    pub hint: Option<(&'static Enchantment, i32)>,
 }
 
 impl EnchantItemEvent {
@@ -33,6 +40,8 @@ impl EnchantItemEvent {
         option: i32,
         exp_level_cost: i32,
         enchantments_to_add: Vec<(&'static Enchantment, i32)>,
+        table: Option<BlockPos>,
+        hint: Option<(&'static Enchantment, i32)>,
     ) -> Self {
         Self {
             player,
@@ -40,6 +49,8 @@ impl EnchantItemEvent {
             option,
             exp_level_cost,
             enchantments_to_add,
+            table,
+            hint,
             cancelled: false,
         }
     }

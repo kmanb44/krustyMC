@@ -89,7 +89,13 @@ impl Behavior for WorkAtPoi {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .query_day();
         if villager.should_restock(tick.time, day) {
-            villager.restock(tick.time);
+            villager
+                .after_brain
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .push(crate::entity::passive::villager::AfterBrain::Restock(
+                    tick.time,
+                ));
         }
     }
 

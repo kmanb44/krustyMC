@@ -31,7 +31,7 @@ impl JavaClient {
             if err.is_kick()
                 && let Some(reason) = err.client_kick_reason()
             {
-                self.kick(TextComponent::text(reason)).await;
+                self.kick(reason).await;
             }
             return;
         }
@@ -45,7 +45,7 @@ impl JavaClient {
             PlayerChatEvent::new(
                 player.clone(),
                 chat_message.message.to_string(),
-                vec![],
+                server.get_all_players(),
                 chat_message.signature.map(<[u8]>::to_vec),
             );
 
@@ -59,19 +59,16 @@ impl JavaClient {
                     None => event.message.clone(),
                 };
 
-                let decorated_message = TextComponent::chat_decorated(
-                    &config.chat.format,
-                    &gameprofile.name,
-                    &message,
-                );
+                let decorated_message = event.rendered.unwrap_or_else(|| {
+                    TextComponent::chat_decorated(&config.chat.format, &gameprofile.name, &message)
+                });
 
-                let entity = &player.get_entity();
-                let world = entity.world.load_full();
                 if server.basic_config.allow_chat_reports {
-                    world.broadcast_secure_player_chat(player, &chat_message, &decorated_message);
+                    crate::world::World::send_secure_player_chat(&event.recipients, player, &chat_message, &decorated_message);
                 } else {
                     let outgoing = crate::net::chat::PlayerChatMessage::system(message).with_unsigned_content(decorated_message);
-                    world.broadcast_chat_message(
+                    crate::world::World::send_chat_message(
+                        &event.recipients,
                         &outgoing,
                         Player::is_text_filtering_enabled,
                         Some(player),
@@ -209,7 +206,7 @@ impl JavaClient {
             if err.is_kick()
                 && let Some(reason) = err.client_kick_reason()
             {
-                self.kick(TextComponent::text(reason)).await;
+                self.kick(reason).await;
             }
             return;
         }

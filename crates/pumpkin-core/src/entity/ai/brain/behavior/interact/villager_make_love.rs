@@ -120,7 +120,12 @@ fn spawn_child(
     child.get_entity().set_pos(body.get_entity().pos.load());
     child.get_entity().yaw.store(0.0);
     child.get_entity().pitch.store(0.0);
-    if !world.spawn_entity(child.clone()) || !is_present_in(world, child.as_ref()) {
+    if !world.spawn_creature(
+        child.clone(),
+        crate::plugin::api::events::entity::creature_spawn::CreatureSpawnReason::Breeding,
+        None,
+    ) || !is_present_in(world, child.as_ref())
+    {
         return false;
     }
     world.send_entity_status(
@@ -133,7 +138,7 @@ fn spawn_child(
     if !is_present_in(world, child.as_ref()) || !child_mob.living_entity.is_alive() {
         return false;
     }
-    let Some(dimension) = Dimension::from_name(world.dimension.minecraft_name) else {
+    let Some(dimension) = crate::world::dimension_by_name(world.dimension.minecraft_name) else {
         return false;
     };
     let home = GlobalPos::new(dimension, bed);

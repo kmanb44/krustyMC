@@ -148,7 +148,11 @@ fn try_spawn(world: &Arc<World>, spawn_pos: BlockPos) {
     let entity = zombie.get_entity();
     entity.set_pos(pos);
     entity.set_rotation(rand::random::<f32>() * 360.0, 0.0);
-    world.spawn_entity(zombie);
+    world.spawn_creature(
+        zombie,
+        crate::plugin::api::events::entity::creature_spawn::CreatureSpawnReason::VillageInvasion,
+        None,
+    );
 }
 
 fn find_random_spawn_pos(world: &Arc<World>, pos: BlockPos) -> Option<Vector3<f64>> {

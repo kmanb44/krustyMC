@@ -64,10 +64,27 @@ const ERROR_SAME_DAMAGE_AMOUNT: CommandErrorType<0> = CommandErrorType::new(
 
 fn set_size(
     source: &CommandSource,
-    distance: f64,
-    time_in_ticks: i64,
+    mut distance: f64,
+    mut time_in_ticks: i64,
 ) -> Result<i32, CommandSyntaxError> {
     let world = source.world().clone();
+    // Asked before the border is locked.
+    let old = world
+        .worldborder
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .new_diameter;
+    if let Some(event) = crate::plugin::api::events::small::Small::BorderSize.ask(&world, |event| {
+        event.number = old;
+        event.second_number = distance;
+        event.value = time_in_ticks.clamp(0, i64::from(i32::MAX)) as i32;
+    }) {
+        if event.cancelled {
+            return Ok(0);
+        }
+        distance = event.second_number;
+        time_in_ticks = i64::from(event.value);
+    }
     let (current, diff) = {
         let mut border = world
             .worldborder
@@ -87,7 +104,7 @@ fn set_size(
             );
         }
 
-        let speed = (time_in_ticks > 0).then(|| time_in_ticks * 50); // ticks to milliseconds
+        let speed = (time_in_ticks > 0).then_some(time_in_ticks);
 
         border.set_diameter(&world, distance, speed);
         (current, (distance - current) as i32)
@@ -135,8 +152,19 @@ fn set_size(
     Ok(diff)
 }
 
-fn set_center(source: &CommandSource, center: Vector2<f64>) -> Result<i32, CommandSyntaxError> {
+fn set_center(source: &CommandSource, mut center: Vector2<f64>) -> Result<i32, CommandSyntaxError> {
     let world = source.world().clone();
+    if let Some(event) =
+        crate::plugin::api::events::small::Small::BorderCenter.ask(&world, |event| {
+            event.number = center.x;
+            event.second_number = center.y;
+        })
+    {
+        if event.cancelled {
+            return Ok(0);
+        }
+        center = Vector2::new(event.number, event.second_number);
+    }
     let mut border = world
         .worldborder
         .lock()

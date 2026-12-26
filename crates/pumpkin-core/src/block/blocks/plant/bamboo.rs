@@ -185,7 +185,12 @@ fn update_leaves_and_grow(world: &Arc<World>, position: &BlockPos) {
 
     props.stage = u8::from(!((height < 11 || rand::rng().random::<f32>() >= 0.25) && height != 15));
 
-    world.set_block_state(&above_pos, props.to_state_id(block), BlockFlags::NOTIFY_ALL);
+    world.grow_block(
+        Some(position),
+        &above_pos,
+        props.to_state_id(block),
+        BlockFlags::NOTIFY_ALL,
+    );
 }
 
 fn count_bamboo_below(world: &World, pos: &BlockPos) -> usize {

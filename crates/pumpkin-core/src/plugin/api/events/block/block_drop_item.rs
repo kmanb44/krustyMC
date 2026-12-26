@@ -13,6 +13,12 @@ pub struct BlockDropItemEvent {
     pub world: Arc<World>,
     pub player: Option<Arc<Player>>,
     pub items: Vec<ItemStack>,
+
+    /// The broken block.
+    pub old_state_id: pumpkin_data::BlockStateId,
+
+    /// The items that fall; plugins may take some out.
+    pub entity_ids: Vec<i32>,
 }
 
 impl BlockDropItemEvent {
@@ -22,12 +28,16 @@ impl BlockDropItemEvent {
         world: Arc<World>,
         player: Option<Arc<Player>>,
         items: Vec<ItemStack>,
+        old_state_id: pumpkin_data::BlockStateId,
+        entity_ids: Vec<i32>,
     ) -> Self {
         Self {
             block_pos,
             world,
             player,
             items,
+            old_state_id,
+            entity_ids,
             cancelled: false,
         }
     }

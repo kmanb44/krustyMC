@@ -25,6 +25,9 @@ impl JavaClient {
             let target_pitch = target.get_entity().pitch.load();
             let target_id = target.get_entity().entity_id;
 
+            if player.may_not_spectate(target_id) {
+                return;
+            }
             player.set_camera_entity_id(target_id);
             player.request_teleport(target_pos, target_yaw, target_pitch);
         }

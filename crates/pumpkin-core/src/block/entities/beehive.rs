@@ -353,7 +353,11 @@ impl BeehiveBlockEntity {
                 &self.position.to_f64(),
             );
             world.emit_game_event(GameEvent::BlockChange.name(), self.position.to_f64());
-            if !world.spawn_entity(bee.clone()) {
+            if !world.spawn_creature(
+                bee.clone(),
+                crate::plugin::api::events::entity::creature_spawn::CreatureSpawnReason::Beehive,
+                None,
+            ) {
                 failed.push(occupant);
                 continue;
             }

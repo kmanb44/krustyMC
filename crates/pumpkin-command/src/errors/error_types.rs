@@ -200,8 +200,9 @@ impl<const N: usize> CommandErrorType<N> {
     }
 }
 
-/// A command error that is not translated, and cannot take any arguments.
-/// This takes a constant string literal. If you want the translatable version,
+/// A command error without a vanilla translation, which cannot take any arguments.
+/// This takes a constant string literal, or a key of Pumpkin's own translations
+/// written as `pumpkin:<key>`. If you want the translatable version,
 /// use [`CommandErrorType`].
 ///
 /// [`CommandErrorType`] should be preferred to this whenever possible.
@@ -222,12 +223,19 @@ impl LiteralCommandErrorType {
         Self { literal }
     }
 
+    fn message(&self) -> TextComponent {
+        self.literal.strip_prefix("pumpkin:").map_or_else(
+            || TextComponent::text(self.literal),
+            |key| TextComponent::pumpkin(key, []),
+        )
+    }
+
     /// Creates an error without context from itself.
     ///
     /// Used during command execution.
     #[must_use]
     pub fn create_without_context(&'static self) -> CommandSyntaxError {
-        CommandSyntaxError::create_without_context(self, TextComponent::text(self.literal))
+        CommandSyntaxError::create_without_context(self, self.message())
     }
 
     /// Creates an error with context from itself.
@@ -235,7 +243,7 @@ impl LiteralCommandErrorType {
     where
         C: ContextProvider,
     {
-        CommandSyntaxError::create(self, TextComponent::text(self.literal), context_provider)
+        CommandSyntaxError::create(self, self.message(), context_provider)
     }
 }
 

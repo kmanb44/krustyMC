@@ -120,6 +120,7 @@ impl FallingEntity {
                 entity.entity_id,
                 position,
                 Block::from_state_id(leftover).to_resource_location(),
+                leftover,
             )
         }) {
             return None;
@@ -289,6 +290,7 @@ impl EntityBase for FallingEntity {
                             entity.entity_id,
                             landing_pos,
                             Block::from_state_id(state_id).to_resource_location(),
+                            state_id,
                         )
                     }) || world
                         .set_block_state_if(&landing_pos, state_id, BlockFlags::NOTIFY_ALL, |now| {

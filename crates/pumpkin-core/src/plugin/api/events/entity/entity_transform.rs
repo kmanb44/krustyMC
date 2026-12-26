@@ -12,6 +12,9 @@ pub struct EntityTransformEvent {
 
     /// The reason for transformation.
     pub transform_reason: String,
+
+    /// The other entities it turns into.
+    pub others: Vec<i32>,
 }
 
 impl EntityTransformEvent {
@@ -21,6 +24,7 @@ impl EntityTransformEvent {
             entity_id,
             new_entity_id,
             transform_reason,
+            others: Vec::new(),
             cancelled: false,
         }
     }

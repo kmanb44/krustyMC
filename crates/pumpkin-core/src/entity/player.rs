@@ -99,13 +99,33 @@ impl JavaPlayer<'_> {
     }
 
     pub fn set_scoreboard(&self, scoreboard: Option<Scoreboard>) {
-        *self
-            .0
+        let player = self.0;
+        let world = player.world();
+        let shared = world
+            .scoreboard
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut custom = player
             .custom_scoreboard
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) =
-            scoreboard.map(CustomScoreboard::Java);
-        self.0.send_scoreboard();
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let previous = match custom.as_ref() {
+            Some(CustomScoreboard::Java(board)) => board,
+            Some(CustomScoreboard::Bedrock(_)) if scoreboard.is_none() => {
+                *custom = None;
+                return;
+            }
+            None if scoreboard.is_none() => return,
+            _ => &shared,
+        };
+        if player.can_receive_scoreboard_updates() {
+            previous.remove_from_java_player(player);
+            scoreboard
+                .as_ref()
+                .unwrap_or(&shared)
+                .send_to_player(player);
+        }
+        *custom = scoreboard.map(CustomScoreboard::Java);
     }
 
     pub fn reset_scoreboard(&self) {
@@ -139,13 +159,41 @@ impl BedrockPlayer<'_> {
     }
 
     pub fn set_scoreboard(&self, scoreboard: Option<BedrockScoreboard>) {
-        *self
-            .0
+        let player = self.0;
+        let world = player.world();
+        let shared = world
+            .scoreboard
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut custom = player
             .custom_scoreboard
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) =
-            scoreboard.map(CustomScoreboard::Bedrock);
-        self.0.send_scoreboard();
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let ready = player.can_receive_scoreboard_updates();
+        match custom.as_ref() {
+            Some(CustomScoreboard::Bedrock(previous)) => {
+                if ready && let Some(client) = player.client.bedrock() {
+                    previous.remove_from_bedrock_client(client);
+                }
+            }
+            Some(CustomScoreboard::Java(_)) if scoreboard.is_none() => {
+                *custom = None;
+                return;
+            }
+            None if scoreboard.is_none() => return,
+            _ => {
+                if ready && let Some(client) = player.client.bedrock() {
+                    shared.remove_from_bedrock_client(client);
+                }
+            }
+        }
+        *custom = scoreboard.map(CustomScoreboard::Bedrock);
+        if ready {
+            match custom.as_ref() {
+                Some(CustomScoreboard::Bedrock(board)) => board.send_to_player(player),
+                _ => shared.send_to_player(player),
+            }
+        }
     }
 
     pub fn reset_scoreboard(&self) {
@@ -272,6 +320,7 @@ use pumpkin_macros::send_cancellable;
 use pumpkin_nbt::compound::NbtCompound;
 use pumpkin_nbt::tag::NbtTag;
 use pumpkin_protocol::IdOr;
+use pumpkin_protocol::PositionFlag;
 use pumpkin_protocol::SoundEvent;
 use pumpkin_protocol::bedrock::client::container_open::CContainerOpen;
 use pumpkin_protocol::bedrock::client::{CUpdateEquip, HORSE_CONTAINER_TYPE};
@@ -283,13 +332,13 @@ use pumpkin_protocol::java::client::play::{
     Animation, CAcknowledgeBlockChange, CActionBar, CAwardStats, CBlockEntityData, CBlockUpdate,
     CChangeDifficulty, CCloseContainer, CCombatDeath, CCustomPayload, CDisguisedChatMessage,
     CEntityAnimation, CEntityPositionSync, CEntityVelocity, CGameEvent, CHurtAnimation,
-    CItemCooldown, CMapItemData, COpenBook, COpenMountScreen, COpenScreen, COpenSignEditor,
-    CParticle, CPlayServerLinks, CPlayerAbilities, CPlayerInfoUpdate, CPlayerPosition,
-    CPlayerSpawnPosition, CRespawn, CSetCamera, CSetContainerContent, CSetContainerProperty,
-    CSetContainerSlot, CSetCursorItem, CSetExperience, CSetHealth, CSetPlayerInventory,
-    CSetSelectedSlot, CSoundEffect, CStopSound, CSubtitle, CSystemChatMessage, CTabList,
-    CTitleAnimation, CTitleText, CUnloadChunk, CUpdateTime, GameEvent, MapIcon, MapPatch,
-    PlayerAction, PlayerInfoFlags, PlayerSpawnData, PreviousMessage, Statistic,
+    CItemCooldown, COpenBook, COpenMountScreen, COpenScreen, COpenSignEditor, CParticle,
+    CPlayServerLinks, CPlayerAbilities, CPlayerInfoUpdate, CPlayerPosition, CPlayerSpawnPosition,
+    CRespawn, CSetCamera, CSetContainerContent, CSetContainerProperty, CSetContainerSlot,
+    CSetCursorItem, CSetExperience, CSetHealth, CSetPlayerInventory, CSetSelectedSlot,
+    CSoundEffect, CStopSound, CSubtitle, CSystemChatMessage, CTabList, CTitleAnimation, CTitleText,
+    CUnloadChunk, CUpdateTime, GameEvent, MapIcon, PlayerAction, PlayerInfoFlags, PlayerSpawnData,
+    PreviousMessage, Statistic,
 };
 use pumpkin_protocol::java::server::play::{
     SClickSlot, SContainerButtonClick, SRenameItem, SlotActionType,
@@ -320,6 +369,7 @@ use crate::net::{DisconnectReason, PlayerConfig};
 use crate::plugin::api::events::entity::horse_jump::HorseJumpEvent;
 use crate::plugin::player::exp_change::PlayerExpChangeEvent;
 use crate::plugin::player::inventory_interact::InventoryClickEvent;
+use crate::plugin::player::item_held::PlayerItemHeldEvent;
 use crate::plugin::player::player_change_world::PlayerChangeWorldEvent;
 use crate::plugin::player::player_gamemode_change::PlayerGamemodeChangeEvent;
 use crate::plugin::player::player_permission_check::PlayerPermissionCheckEvent;
@@ -633,6 +683,12 @@ pub struct Player {
     pub open_container: AtomicCell<Option<u64>>,
     /// The block position of the currently open container screen (if any).
     pub open_container_pos: AtomicCell<Option<BlockPos>>,
+    /// Title of the open window, as shown to the client.
+    pub open_window_title: std::sync::Mutex<Option<TextComponent>>,
+    /// Window id and contents plugins were last asked about in `prepare_result`.
+    prepared_window: std::sync::Mutex<(u8, Vec<ItemStack>)>,
+    /// Collects the experience a furnace gives during a click, until plugins have seen it.
+    furnace_experience: std::sync::Mutex<Option<i32>>,
     /// Sync id and Bedrock equipment slot of an open mount screen.
     bedrock_mount_screen: AtomicCell<Option<(u8, usize)>>,
     /// The village position where Raid Omen was triggered.
@@ -658,6 +714,8 @@ pub struct Player {
     pub synced_mining_efficiency_level: AtomicI32,
     /// Indicates if the player is currently mining a block.
     pub mining: AtomicBool,
+    /// The last click on a block: where, with what, and whether plugins refused the item.
+    pub clicked: std::sync::Mutex<Option<(BlockPos, Hand, ItemStack, bool)>>,
     pub start_mining_time: AtomicI32,
     pub tick_counter: AtomicI32,
     pub mining_pos: Mutex<BlockPos>,
@@ -672,6 +730,8 @@ pub struct Player {
     pub last_input: AtomicI8,
     /// A counter for teleport IDs used to track pending teleports.
     pub teleport_id_count: AtomicI32,
+    /// Ticks the current `awaiting_teleport` has gone unconfirmed (vanilla resends after 20).
+    pub awaiting_teleport_ticks: AtomicU32,
     /// The pending teleport information, including the teleport ID and target location.
     pub awaiting_teleport: Mutex<Option<(VarInt, Vector3<f64>)>>,
     /// The coordinates of the chunk section the player is currently watching.
@@ -724,6 +784,8 @@ pub struct Player {
     pub screen_handler_sync_id: AtomicU8,
     pub screen_handler_listener: Arc<dyn ScreenHandlerListener>,
     pub inventory_changed: Arc<AtomicBool>,
+    /// What plugins last heard is in the inventory slots.
+    known_slots: std::sync::Mutex<Vec<ItemStack>>,
     pub screen_handler_sync_handler: Arc<SyncHandler>,
     pub tab_list_header: Mutex<TextComponent>,
     pub tab_list_footer: Mutex<TextComponent>,
@@ -740,6 +802,12 @@ pub struct Player {
     pub hidden_players: Mutex<std::collections::HashSet<uuid::Uuid>>,
     pub advancements: Arc<Mutex<PlayerAdvancement>>,
     pub enchantment_seed: AtomicI32,
+    /// Items thrown out of a screen. They drop in the next tick, when the screen is unlocked and
+    /// plugins can look at it.
+    pending_drops: std::sync::Mutex<Vec<ItemStack>>,
+    /// Set by the death: the level, points in it and total points to respawn with, `None` inside to
+    /// keep them.
+    pub(crate) experience_after_death: std::sync::Mutex<Option<Option<(i32, i32, i32)>>>,
     /// Ticks spent gliding, vanilla `fallFlyTicks`
     pub fall_fly_ticks: AtomicI32,
     pub fishing_bobber: AtomicI32,
@@ -987,9 +1055,14 @@ impl Player {
             current_block_breaking_speed: AtomicU32::new(0),
             synced_mining_efficiency_level: AtomicI32::new(-1),
             enchantment_seed: AtomicI32::new(rand::random()),
+            pending_drops: std::sync::Mutex::new(Vec::new()),
+            experience_after_death: std::sync::Mutex::new(None),
             fall_fly_ticks: AtomicI32::new(0),
             open_container: AtomicCell::new(None),
             open_container_pos: AtomicCell::new(None),
+            open_window_title: std::sync::Mutex::new(None),
+            prepared_window: std::sync::Mutex::new((0, Vec::new())),
+            furnace_experience: std::sync::Mutex::new(None),
             bedrock_mount_screen: AtomicCell::new(None),
             raid_omen_position: AtomicCell::new(None),
             entered_lava_pos: AtomicCell::new(None),
@@ -999,7 +1072,9 @@ impl Player {
             carried_item: Mutex::new(None),
             experience_pick_up_delay: Mutex::new(0),
             teleport_id_count: AtomicI32::new(0),
+            awaiting_teleport_ticks: AtomicU32::new(0),
             mining: AtomicBool::new(false),
+            clicked: std::sync::Mutex::new(None),
             mining_pos: Mutex::new(BlockPos::ZERO),
             mining_face: AtomicU8::new(0),
             has_delayed_destroy: AtomicBool::new(false),
@@ -1072,6 +1147,7 @@ impl Player {
             screen_handler_sync_id: AtomicU8::new(0),
             screen_handler_listener: Arc::new(ScreenListener(inventory_changed.clone())),
             inventory_changed,
+            known_slots: std::sync::Mutex::default(),
             screen_handler_sync_handler: Arc::new(SyncHandler::new()),
             tab_list_header: Mutex::new(TextComponent::text("")),
             tab_list_footer: Mutex::new(TextComponent::text("")),
@@ -1210,7 +1286,19 @@ impl Player {
         self.try_send_client_packet(&CTabList::new(header, footer));
     }
 
-    pub fn start_cooldown(&self, group: String, duration: i32) {
+    pub fn start_cooldown(&self, group: String, mut duration: i32) {
+        if let Some(event) =
+            crate::plugin::api::events::small::Small::ItemCooldown.ask(&self.world(), |event| {
+                event.entity = Some(self.entity_id());
+                event.name.clone_from(&group);
+                event.value = duration;
+            })
+        {
+            if event.cancelled {
+                return;
+            }
+            duration = event.value;
+        }
         let mut cooldowns = self
             .item_cooldowns
             .lock()
@@ -1262,14 +1350,15 @@ impl Player {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         *guard = display_name;
         // Update the tab list for everyone
-        let world = self.world();
-        world.broadcast_packet_all(&CPlayerInfoUpdate::new(
-            PlayerInfoFlags::UPDATE_DISPLAY_NAME.bits(),
-            &[pumpkin_protocol::java::client::play::Player {
-                uuid: self.gameprofile.id,
-                actions: &[PlayerAction::UpdateDisplayName(guard.as_ref())],
-            }],
-        ));
+        self.world().for_every_world(|world| {
+            world.broadcast_packet_all(&CPlayerInfoUpdate::new(
+                PlayerInfoFlags::UPDATE_DISPLAY_NAME.bits(),
+                &[pumpkin_protocol::java::client::play::Player {
+                    uuid: self.gameprofile.id,
+                    actions: &[PlayerAction::UpdateDisplayName(guard.as_ref())],
+                }],
+            ));
+        });
     }
 
     pub fn get_tab_list_name(&self) -> Option<TextComponent> {
@@ -1285,52 +1374,57 @@ impl Player {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         *guard = name;
-        let world = self.world();
-        world.broadcast_packet_all(&CPlayerInfoUpdate::new(
-            PlayerInfoFlags::UPDATE_DISPLAY_NAME.bits(),
-            &[pumpkin_protocol::java::client::play::Player {
-                uuid: self.gameprofile.id,
-                actions: &[PlayerAction::UpdateDisplayName(guard.as_ref())],
-            }],
-        ));
+        self.world().for_every_world(|world| {
+            world.broadcast_packet_all(&CPlayerInfoUpdate::new(
+                PlayerInfoFlags::UPDATE_DISPLAY_NAME.bits(),
+                &[pumpkin_protocol::java::client::play::Player {
+                    uuid: self.gameprofile.id,
+                    actions: &[PlayerAction::UpdateDisplayName(guard.as_ref())],
+                }],
+            ));
+        });
     }
 
     pub fn set_tab_list_order(&self, order: i32) {
         self.tab_list_order.store(order, Ordering::Relaxed);
-        let world = self.world();
-        world.broadcast_packet_all(&CPlayerInfoUpdate::new(
-            PlayerInfoFlags::UPDATE_LIST_PRIORITY.bits(),
-            &[pumpkin_protocol::java::client::play::Player {
-                uuid: self.gameprofile.id,
-                actions: &[PlayerAction::UpdateListOrder(VarInt(order))],
-            }],
-        ));
+        self.world().for_every_world(|world| {
+            world.broadcast_packet_all(&CPlayerInfoUpdate::new(
+                PlayerInfoFlags::UPDATE_LIST_PRIORITY.bits(),
+                &[pumpkin_protocol::java::client::play::Player {
+                    uuid: self.gameprofile.id,
+                    actions: &[PlayerAction::UpdateListOrder(VarInt(order))],
+                }],
+            ));
+        });
     }
 
     pub fn set_tab_list_latency(&self, latency: i32) {
         self.tab_list_latency.store(latency, Ordering::Relaxed);
-        let world = self.world();
-        world.broadcast_packet_all(&CPlayerInfoUpdate::new(
-            PlayerInfoFlags::UPDATE_LATENCY.bits(),
-            &[pumpkin_protocol::java::client::play::Player {
-                uuid: self.gameprofile.id,
-                actions: &[PlayerAction::UpdateLatency(VarInt(latency))],
-            }],
-        ));
+        self.world().for_every_world(|world| {
+            world.broadcast_packet_all(&CPlayerInfoUpdate::new(
+                PlayerInfoFlags::UPDATE_LATENCY.bits(),
+                &[pumpkin_protocol::java::client::play::Player {
+                    uuid: self.gameprofile.id,
+                    actions: &[PlayerAction::UpdateLatency(VarInt(latency))],
+                }],
+            ));
+        });
     }
 
     pub fn set_tab_list_listed(&self, listed: bool) {
         self.tab_list_listed.store(listed, Ordering::Relaxed);
-        let world = self.world();
-        world.broadcast_packet_all(&CPlayerInfoUpdate::new(
-            PlayerInfoFlags::UPDATE_LISTED.bits(),
-            &[pumpkin_protocol::java::client::play::Player {
-                uuid: self.gameprofile.id,
-                actions: &[PlayerAction::UpdateListed(listed)],
-            }],
-        ));
+        self.world().for_every_world(|world| {
+            world.broadcast_packet_all(&CPlayerInfoUpdate::new(
+                PlayerInfoFlags::UPDATE_LISTED.bits(),
+                &[pumpkin_protocol::java::client::play::Player {
+                    uuid: self.gameprofile.id,
+                    actions: &[PlayerAction::UpdateListed(listed)],
+                }],
+            ));
+        });
         if matches!(self.client.as_ref(), ClientPlatform::SimulatedPlayer(_)) {
-            world.broadcast_simulated_player_tab_list_visibility(self);
+            self.world()
+                .broadcast_simulated_player_tab_list_visibility(self);
         }
     }
 
@@ -1366,6 +1460,11 @@ impl Player {
         if chunks.is_empty() {
             return;
         }
+        crate::plugin::api::events::small::Small::ChunkLoad.tell_chunks(
+            world,
+            self,
+            chunks.iter().copied(),
+        );
         if let Some(player) = world.get_player_by_uuid(self.gameprofile.id) {
             world
                 .entity_tracker
@@ -1751,7 +1850,13 @@ impl Player {
         } else {
             self.get_attack_cooldown_progress(f64::from(server.basic_config.tps), 0.5, attack_speed)
         };
-        self.last_attacked_ticks.store(0, Ordering::Relaxed);
+        if !crate::plugin::api::events::small::Small::AttackReset.is_refused(&world, |event| {
+            event.entity = Some(self.entity_id());
+            event.other = Some(victim_entity.entity_id);
+            event.number = attack_cooldown_progress;
+        }) {
+            self.last_attacked_ticks.store(0, Ordering::Relaxed);
+        }
 
         if self.deflect_projectile(victim.as_ref()) {
             return;
@@ -1811,13 +1916,22 @@ impl Player {
                 .get_data_component::<pumpkin_data::data_component_impl::DamageTypeImpl>()
                 .map_or(DamageType::PLAYER_ATTACK, |dt| dt.damage_type)
         };
-        if !victim.damage_with_context(
-            victim.as_ref(),
-            damage as f32,
-            damage_type,
-            None,
-            Some(self),
-            Some(self),
+        if !combat::hitting(
+            if matches!(attack_type, AttackType::Critical) {
+                combat::Hit::Critical
+            } else {
+                combat::Hit::Plain
+            },
+            || {
+                victim.damage_with_context(
+                    victim.as_ref(),
+                    damage as f32,
+                    damage_type,
+                    None,
+                    Some(self),
+                    Some(self),
+                )
+            },
         ) {
             world.play_sound(
                 Sound::EntityPlayerAttackNodamage,
@@ -1930,14 +2044,16 @@ impl Player {
                     for other_victim in victims {
                         if other_victim.get_entity().entity_id != victim_entity.entity_id
                             && other_victim.get_entity().entity_id != attacker_entity.entity_id
-                            && other_victim.damage_with_context(
-                                other_victim.as_ref(),
-                                sweep_damage,
-                                DamageType::PLAYER_ATTACK,
-                                None,
-                                Some(self),
-                                Some(self),
-                            )
+                            && combat::hitting(combat::Hit::Sweep, || {
+                                other_victim.damage_with_context(
+                                    other_victim.as_ref(),
+                                    sweep_damage,
+                                    DamageType::PLAYER_ATTACK,
+                                    None,
+                                    Some(self),
+                                    Some(self),
+                                )
+                            })
                         {
                             crate::enchantment::EnchantmentHelper::on_post_attack(
                                 self,
@@ -1991,7 +2107,7 @@ impl Player {
         // Vanilla `Player#attack` ends the successful-hit branch with
         // `causeFoodExhaustion(0.1F)`. Only landed hits exhaust; the miss/no-damage
         // case returned early above.
-        self.add_exhaustion(0.1);
+        self.add_exhaustion(0.1, "ATTACK");
 
         if config.swing {}
     }
@@ -2289,13 +2405,26 @@ impl Player {
         pitch: f32,
         forced: bool,
     ) -> bool {
+        self.change_respawn_point(dimension, block_pos, yaw, pitch, forced, "PLUGIN")
+    }
+
+    /// Like [`Self::set_respawn_point`], with the Bukkit `Cause` for plugins.
+    pub(crate) fn change_respawn_point(
+        &self,
+        dimension: Dimension,
+        block_pos: BlockPos,
+        mut yaw: f32,
+        mut pitch: f32,
+        mut forced: bool,
+        cause: &'static str,
+    ) -> bool {
         if !forced
             && let Some(respawn_point) = self
                 .respawn_point
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .as_ref()
-            && dimension == respawn_point.dimension
+            && dimension.minecraft_name == respawn_point.dimension.minecraft_name
             && block_pos == respawn_point.position
         {
             return false;
@@ -2310,6 +2439,10 @@ impl Player {
                     player: player_arc,
                     new_spawn: Some(block_pos),
                     forced,
+                    dimension: dimension.minecraft_name,
+                    yaw,
+                    pitch,
+                    cause,
                     cancelled: false,
                 };
             event = server.plugin_manager.fire_blocking(&server, event);
@@ -2319,6 +2452,7 @@ impl Player {
             if let Some(pos) = event.new_spawn {
                 final_block_pos = pos;
             }
+            (yaw, pitch, forced) = (event.yaw, event.pitch, event.forced);
         }
 
         let bedrock_dimension = match dimension.minecraft_name {
@@ -2381,13 +2515,14 @@ impl Player {
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             respawn_guard.clone()?
         };
-        let world = if self.world().dimension == respawn_point.dimension {
-            self.world()
-        } else if let Some(server) = self.world().server.upgrade() {
-            server.get_world_from_dimension(&respawn_point.dimension)
-        } else {
-            self.world()
-        };
+        let world =
+            if self.world().dimension.minecraft_name == respawn_point.dimension.minecraft_name {
+                self.world()
+            } else if let Some(server) = self.world().server.upgrade() {
+                server.get_world_from_dimension(&respawn_point.dimension)
+            } else {
+                self.world()
+            };
         let pos = &respawn_point.position;
 
         // Ensure chunks around the spawn position are fetched
@@ -3077,6 +3212,7 @@ impl Player {
             return;
         }
 
+        let mut final_lines: [Box<str>; 4] = lines.map(Box::<str>::from);
         if let Some(player_arc) = world.get_player_by_uuid(self.gameprofile.id) {
             let event = crate::plugin::api::events::block::sign_change::SignChangeEvent::new(
                 world.clone(),
@@ -3093,11 +3229,14 @@ impl Player {
             if event.cancelled {
                 return;
             }
+            // Thunder Aces: keep the lines plugins set on the event (e.g. ChestShop's formatting).
+            final_lines =
+                std::array::from_fn(|i| Box::from(event.lines.get(i).map_or("", String::as_str)));
         }
 
         sign_entity
             .get_text(is_front_text)
-            .set_client_messages(&lines.map(Box::<str>::from));
+            .set_client_messages(&final_lines);
         *sign_entity
             .currently_editing_player()
             .lock()
@@ -3210,7 +3349,7 @@ impl Player {
     /// Vanilla `LivingEntity.knockback`, sent to the player like a hit with `PlayerVelocityEvent`
     pub fn apply_knockback(&self, strength: f64, x: f64, z: f64) {
         let entity = &self.living_entity.entity;
-        entity.apply_knockback(strength, x, z, None);
+        entity.apply_knockback_because(strength, x, z, None, "UNKNOWN");
         entity.mark_hurt();
     }
 
@@ -3328,13 +3467,10 @@ impl Player {
                 ClientPlatform::Java(client) => {
                     if let Err(e) = client.handle_play_packet(&player_arc, &server_arc, &packet) {
                         if e.is_kick() {
-                            if let Some(kick_reason) = e.client_kick_reason() {
-                                client.try_kick(&TextComponent::text(kick_reason));
-                            } else {
-                                client.try_kick(&TextComponent::text(format!(
-                                    "Error while handling incoming packet {e}"
-                                )));
-                            }
+                            client.try_kick(
+                                &e.client_kick_reason()
+                                    .unwrap_or_else(crate::net::java::packet_error),
+                            );
                         }
                         log_at_level!(
                             e.severity(),
@@ -3399,6 +3535,7 @@ impl Player {
     /// Inbound packets go first, for all players, so every tick sees this tick's moves.
     #[expect(clippy::too_many_lines)]
     pub fn tick<'a>(&'a self, server: &'a Server) {
+        self.drop_pending_items();
         if let ClientPlatform::Bedrock(client) = self.client.as_ref() {
             client.tick_network_latency(self);
         }
@@ -3450,6 +3587,12 @@ impl Player {
                 client.above_ground_tick_count.store(0, Ordering::Relaxed);
             }
 
+            let _ = client.drop_spam_count.fetch_update(
+                Ordering::Relaxed,
+                Ordering::Relaxed,
+                |count| (count > 0).then(|| count - 1),
+            );
+
             let root_vehicle = self.living_entity.entity.get_root_vehicle();
             let root_id = root_vehicle.as_ref().map(|v| v.get_entity().entity_id);
             let previous_vehicle_id = client.last_vehicle_id.swap(root_id);
@@ -3460,6 +3603,16 @@ impl Player {
                 client
                     .above_ground_vehicle_tick_count
                     .store(0, Ordering::Relaxed);
+            }
+
+            if let Some(vehicle) = root_vehicle.as_ref()
+                && vehicle
+                    .get_controlling_passenger()
+                    .map(|p| p.get_entity().entity_id)
+                    == Some(self.entity_id())
+            {
+                let vehicle_pos = vehicle.get_entity().pos.load();
+                client.vehicle_first_good_pos.store(vehicle_pos);
             }
 
             if let Some(vehicle) = root_vehicle
@@ -3679,9 +3832,20 @@ impl Player {
             .fetch_add(1, Ordering::Relaxed);
         if let Some(sleeping_since) = self.sleeping_since.load() {
             if self.is_sleeping() {
-                self.sleeping_since.store(Some(
-                    sleeping_since.saturating_add(1).min(Self::FULL_SLEEP_TICKS),
-                ));
+                let mut slept = sleeping_since.saturating_add(1).min(Self::FULL_SLEEP_TICKS);
+                // shortcut: a refused sleeper is asked again after another full sleep, Paper never does.
+                if slept == Self::FULL_SLEEP_TICKS
+                    && sleeping_since != slept
+                    && crate::plugin::api::events::small::Small::DeepSleep.is_refused(
+                        &self.world(),
+                        |event| {
+                            event.entity = Some(self.entity_id());
+                        },
+                    )
+                {
+                    slept = 0;
+                }
+                self.sleeping_since.store(Some(slept));
             } else if sleeping_since > 0
                 && sleeping_since.saturating_add(1) < Self::SLEEP_TIMER_RESET_TICKS
             {
@@ -3746,7 +3910,7 @@ impl Player {
             let tick_count = self.tick_counter.load(Ordering::Relaxed);
             if tick_count % 20 == 0 {
                 if self.can_food_heal() {
-                    self.heal(1.0);
+                    self.heal_because(1.0, "REGEN");
                 }
 
                 let saturation = self.hunger_manager.saturation.load();
@@ -3796,6 +3960,7 @@ impl Player {
 
         // Timeout/keep alive handling
         self.tick_client_load_timeout();
+        self.tick_awaiting_teleport();
         // Idle timeout handling
         let now = Instant::now();
         let idle_timeout_minutes = server.player_idle_timeout.load(Ordering::Relaxed);
@@ -3945,9 +4110,9 @@ impl Player {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .increment_custom(statistics::CustomStatistic::Jump, 1);
         if self.living_entity.entity.is_sprinting() {
-            self.add_exhaustion(0.2);
+            self.add_exhaustion(0.2, "JUMP_SPRINT");
         } else {
-            self.add_exhaustion(0.05);
+            self.add_exhaustion(0.05, "JUMP");
         }
     }
 
@@ -4121,22 +4286,33 @@ impl Player {
     pub fn progress_motion(&self, delta_pos: Vector3<f64>) {
         // TODO: gliding...
         let entity = &self.living_entity.entity;
-        let (rate, distance) = if self.is_swimming() || entity.is_submerged_in_water() {
-            (0.01, delta_pos.length())
+        let (rate, distance, reason) = if self.is_swimming() || entity.is_submerged_in_water() {
+            let reason = if self.is_swimming() {
+                "SWIM"
+            } else {
+                "WALK_UNDERWATER"
+            };
+            (0.01, delta_pos.length(), reason)
         } else if entity.is_in_water() {
-            (0.01, delta_pos.horizontal_length())
+            (0.01, delta_pos.horizontal_length(), "WALK_ON_WATER")
         } else if self.living_entity.climbing.load(Ordering::Relaxed) {
             return;
         } else if entity.on_ground.load(Ordering::Relaxed) {
-            let rate = if entity.is_sprinting() { 0.1 } else { 0.0 };
-            (rate, delta_pos.horizontal_length())
+            let (rate, reason) = if entity.is_sprinting() {
+                (0.1, "SPRINT")
+            } else if entity.is_sneaking() {
+                (0.0, "CROUCH")
+            } else {
+                (0.0, "WALK")
+            };
+            (rate, delta_pos.horizontal_length(), reason)
         } else {
             return;
         };
 
         let delta = (distance * 100.0).round() as f32;
         if delta > 0.0 {
-            self.add_exhaustion(rate * delta * 0.01);
+            self.add_exhaustion(rate * delta * 0.01, reason);
         }
     }
 
@@ -4267,6 +4443,31 @@ impl Player {
             self.camera_target_id.store(Some(target_id));
             self.try_send_client_packet(&CSetCamera::new(target_id.into()));
         }
+    }
+
+    /// Whether plugins keep the player from looking through that entity's eyes.
+    pub fn may_not_spectate(&self, target_id: i32) -> bool {
+        crate::plugin::api::events::small::Small::StartSpectating.is_refused(
+            &self.world(),
+            |event| {
+                event.entity = Some(self.entity_id());
+                event.other = Some(target_id);
+                event.value = self.get_camera_entity_id();
+            },
+        )
+    }
+
+    /// Whether plugins keep the player looking through the eyes of the entity they spectate.
+    pub fn must_spectate(&self) -> bool {
+        self.camera_target_id.load().is_some_and(|target_id| {
+            crate::plugin::api::events::small::Small::StopSpectating.is_refused(
+                &self.world(),
+                |event| {
+                    event.entity = Some(self.entity_id());
+                    event.other = Some(target_id);
+                },
+            )
+        })
     }
 
     /// Resets the player's camera back to their own perspective.
@@ -4465,6 +4666,7 @@ impl Player {
                 player: player_arc,
                 statistic_id: format!("{category:?}:{stat}"),
                 amount,
+                previous: self.stats.try_lock().map_or(0, |stats| stats.get(category, stat)),
                 cancelled: false,
             };
             event = server.plugin_manager.fire_blocking(&server, event);
@@ -4833,6 +5035,14 @@ impl Player {
     }
 
     pub fn reset_scoreboard(&self) {
+        if let Some(java) = self.as_java() {
+            java.reset_scoreboard();
+            return;
+        }
+        if let Some(bedrock) = self.as_bedrock() {
+            bedrock.reset_scoreboard();
+            return;
+        }
         *self
             .custom_scoreboard
             .lock()
@@ -4840,11 +5050,115 @@ impl Player {
         self.send_scoreboard();
     }
 
+    /// Locks the plugin's Java scoreboard, switching from the shared board on first use.
+    pub fn lock_or_create_java_scoreboard(
+        &self,
+    ) -> std::sync::MutexGuard<'_, Option<CustomScoreboard>> {
+        self.lock_or_create_scoreboard(CustomScoreboard::Java(Scoreboard::new()))
+    }
+
+    /// Locks the plugin's Bedrock scoreboard, switching from the shared board on first use.
+    pub fn lock_or_create_bedrock_scoreboard(
+        &self,
+    ) -> std::sync::MutexGuard<'_, Option<CustomScoreboard>> {
+        self.lock_or_create_scoreboard(CustomScoreboard::Bedrock(BedrockScoreboard::default()))
+    }
+
+    fn lock_or_create_scoreboard(
+        &self,
+        board: CustomScoreboard,
+    ) -> std::sync::MutexGuard<'_, Option<CustomScoreboard>> {
+        let kind = std::mem::discriminant(&board);
+        let matches_board = |custom: &Option<CustomScoreboard>| {
+            custom
+                .as_ref()
+                .is_some_and(|existing| std::mem::discriminant(existing) == kind)
+        };
+        let custom = self
+            .custom_scoreboard
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if matches_board(&custom) {
+            return custom;
+        }
+        drop(custom);
+
+        // Shared broadcasts hold this lock while checking each player's custom board.
+        let world = self.world();
+        let shared = world
+            .scoreboard
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut custom = self
+            .custom_scoreboard
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if !matches_board(&custom) {
+            if self.can_receive_scoreboard_updates() {
+                if self.client.java().is_some() {
+                    match (custom.as_ref(), &board) {
+                        (_, CustomScoreboard::Java(_)) => shared.remove_from_java_player(self),
+                        (Some(CustomScoreboard::Java(previous)), CustomScoreboard::Bedrock(_)) => {
+                            previous.remove_from_java_player(self);
+                            shared.send_to_player(self);
+                        }
+                        _ => {}
+                    }
+                } else if let Some(client) = self.client.bedrock() {
+                    match (custom.as_ref(), &board) {
+                        (_, CustomScoreboard::Bedrock(_)) => {
+                            shared.remove_from_bedrock_client(client);
+                        }
+                        (Some(CustomScoreboard::Bedrock(previous)), CustomScoreboard::Java(_)) => {
+                            previous.remove_from_bedrock_client(client);
+                            shared.send_to_player(self);
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            *custom = Some(board);
+        }
+        custom
+    }
+
+    pub(crate) fn uses_shared_java_scoreboard(&self) -> bool {
+        self.client.java().is_some()
+            && !matches!(
+                *self
+                    .custom_scoreboard
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner),
+                Some(CustomScoreboard::Java(_))
+            )
+    }
+
+    pub(crate) fn uses_shared_bedrock_scoreboard(&self) -> bool {
+        self.client.bedrock().is_some()
+            && !matches!(
+                *self
+                    .custom_scoreboard
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner),
+                Some(CustomScoreboard::Bedrock(_))
+            )
+    }
+
+    pub(crate) fn can_receive_scoreboard_updates(&self) -> bool {
+        self.world()
+            .server
+            .upgrade()
+            .is_none_or(|server| server.has_scoreboard_recipient(self))
+    }
+
     pub fn send_scoreboard(&self) {
         let guard = self
             .custom_scoreboard
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if !self.can_receive_scoreboard_updates() {
+            return;
+        }
         match guard.as_ref() {
             Some(CustomScoreboard::Java(custom))
                 if matches!(self.client.as_ref(), ClientPlatform::Java(_)) =>
@@ -5242,7 +5556,7 @@ impl Player {
                         let packet = CRespawn::new(
                             PlayerSpawnData::new(
                                 new_world.dimension.clone(),
-                                biome::hash_seed(new_world.level.seed.0), // seed
+                                biome::client_hashed_seed(new_world.level.seed.0), // seed
                                 self.gamemode.load() as u8,
                                 self.previous_gamemode.load().unwrap_or(self.gamemode.load()) as i8,
                                 false,
@@ -5390,6 +5704,77 @@ impl Player {
         }
     }
 
+    /// Vanilla `ServerPlayer.teleportRelative`: a relative position packet that is not
+    /// cancellable and does not broadcast a rejected target.
+    pub fn teleport_relative(&self, dx: f64, dy: f64, dz: f64) {
+        let entity = &self.living_entity.entity;
+        let target = entity.pos.load() + Vector3::new(dx, dy, dz);
+        let i = self.teleport_id_count.fetch_add(1, Ordering::Relaxed);
+        let teleport_id = i + 1;
+        self.living_entity.entity.set_pos(target);
+        let yaw = entity.yaw.load();
+        let pitch = entity.pitch.load();
+
+        if !matches!(
+            self.client.as_ref(),
+            ClientPlatform::Java(c) if c.version.load() < JavaMinecraftVersion::V_1_9
+        ) {
+            *self
+                .awaiting_teleport
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) =
+                Some((teleport_id.into(), target));
+        }
+
+        match self.client.as_ref() {
+            ClientPlatform::Java(client) => {
+                client.reset_flying_ticks();
+                let packet = CPlayerPosition::new(
+                    teleport_id.into(),
+                    Vector3::new(dx, dy, dz),
+                    Vector3::new(0.0, 0.0, 0.0),
+                    0.0,
+                    0.0,
+                    vec![
+                        PositionFlag::X,
+                        PositionFlag::Y,
+                        PositionFlag::Z,
+                        PositionFlag::YRot,
+                        PositionFlag::XRot,
+                        PositionFlag::DeltaX,
+                        PositionFlag::DeltaY,
+                        PositionFlag::DeltaZ,
+                        PositionFlag::RotateDelta,
+                    ],
+                );
+                if let Ok(data) = client.serialize_packet(&packet) {
+                    client.try_enqueue_packet(data);
+                }
+            }
+            ClientPlatform::Bedrock(client) => self.send_bedrock_teleport(client),
+            ClientPlatform::SimulatedPlayer(_) => {
+                *self
+                    .awaiting_teleport
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+            }
+        }
+
+        entity.world.load().broadcast_to_chunk_except(
+            entity.chunk_pos.load(),
+            &[entity.entity_uuid],
+            &CEntityPositionSync::new(
+                entity.entity_id.into(),
+                target,
+                Vector3::new(0.0, 0.0, 0.0),
+                yaw,
+                pitch,
+                entity.head_yaw.load(),
+                entity.on_ground.load(Ordering::SeqCst),
+            ),
+        );
+    }
+
     /// `MovePlayer` at the current position and rotation, for the own client and watchers
     pub fn bedrock_move_packet(&self, mode: u8, on_ground: bool, tick: u64) -> CBedrockMovePlayer {
         let entity = &self.living_entity.entity;
@@ -5493,14 +5878,14 @@ impl Player {
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner);
                 if current_hand != Some(hand) {
-                    self.living_entity.set_active_hand(hand, stack, 72000);
+                    self.living_entity.replace_active_hand(hand, stack, 72000);
                 }
             }
             (true, None) => {
                 self.living_entity.clear_active_hand();
             }
             (false, Some((hand, stack))) => {
-                self.living_entity.set_active_hand(hand, stack, 72000);
+                self.living_entity.replace_active_hand(hand, stack, 72000);
             }
             (false, None) => {}
         }
@@ -5577,12 +5962,40 @@ impl Player {
                 return;
             }
         }
-        self.client.try_kick(reason, message);
+        let locale = self.text_locale();
+        self.client
+            .try_kick(reason, &message.clone().localized(locale));
     }
 
     /// Updates the last action time to now. Call this on player actions like movement, chat, etc.
     pub fn update_last_action_time(&self) {
         self.last_action_time.store(std::time::Instant::now());
+    }
+
+    /// Changes the selected hotbar slot, stopping main hand item use when the slot differs.
+    /// Returns `false` when a plugin cancelled the change.
+    pub fn change_selected_slot(self: &Arc<Self>, server: &Arc<Server>, slot: u8) -> bool {
+        let previous_slot = self.inventory.get_selected_slot();
+        let mut event = PlayerItemHeldEvent::new(self.clone(), previous_slot, slot);
+        event = server.plugin_manager.fire_blocking(server, event);
+        if event.cancelled {
+            return false;
+        }
+
+        let uses_main_hand = *self
+            .living_entity
+            .active_hand
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            == Some(Hand::Right);
+        if slot != previous_slot && uses_main_hand {
+            self.living_entity.clear_active_hand();
+        }
+
+        self.inventory.set_selected_slot(slot);
+        self.living_entity
+            .send_equipment_changes(&[(EquipmentSlot::MAIN_HAND, self.inventory.held_item())]);
+        true
     }
 
     /// Checks whether sending a chat message or command constitutes spam.
@@ -5641,39 +6054,49 @@ impl Player {
         health > 0.0 && health < max_health
     }
 
-    pub fn add_exhaustion(&self, exhaustion: f32) {
+    pub fn add_exhaustion(&self, exhaustion: f32, reason: &'static str) {
+        self.hunger_manager
+            .add_exhaustion(self.ask_exhaustion(exhaustion, reason));
+    }
+
+    /// How much hungrier something makes the player, once plugins agree.
+    pub(crate) fn ask_exhaustion(&self, exhaustion: f32, reason: &'static str) -> f32 {
         if self
             .abilities
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .invulnerable
         {
-            return;
+            return 0.0;
         }
         let mut exhaustion_event =
             crate::plugin::api::events::entity::entity_exhaustion::EntityExhaustionEvent::new(
                 self.entity_id(),
                 exhaustion,
             );
+        exhaustion_event.reason = reason;
         if let Some(server) = self.world().server.upgrade() {
             exhaustion_event = server
                 .plugin_manager
                 .fire_blocking(&server, exhaustion_event);
         }
         if exhaustion_event.cancelled {
-            return;
+            return 0.0;
         }
-        self.hunger_manager
-            .add_exhaustion(exhaustion_event.exhaustion);
+        exhaustion_event.exhaustion
     }
 
     pub fn heal(&self, additional_health: f32) {
-        self.living_entity.heal(additional_health);
+        self.heal_because(additional_health, "CUSTOM");
+    }
+
+    pub fn heal_because(&self, additional_health: f32, reason: &'static str) {
+        self.living_entity.heal_because(additional_health, reason);
         self.send_health();
     }
 
-    pub fn heal_naturally(&self, additional_health: f32) {
-        self.living_entity.heal_naturally(additional_health);
+    pub fn heal_naturally(&self, additional_health: f32, reason: &'static str) {
+        self.living_entity.heal_naturally(additional_health, reason);
         self.send_health();
     }
 
@@ -5903,19 +6326,27 @@ impl Player {
     }
 
     pub fn set_food_level(&self, food_level: u8) {
+        if let Some(food_level) = self.ask_food_level(food_level, None) {
+            self.hunger_manager.set_level(food_level);
+            self.send_health();
+        }
+    }
+
+    /// The food level a change leads to, `None` when a plugin refuses it.
+    pub(crate) fn ask_food_level(&self, food_level: u8, item: Option<&ItemStack>) -> Option<u8> {
         let mut food_event =
             crate::plugin::api::events::entity::food_level_change::FoodLevelChangeEvent::new(
                 self.living_entity.entity.entity_id,
                 food_level,
             );
+        food_event.item = item.cloned();
         if let Some(server) = self.world().server.upgrade() {
             food_event = server.plugin_manager.fire_blocking(&server, food_event);
         }
         if food_event.cancelled {
-            return;
+            return None;
         }
-        self.hunger_manager.set_level(food_event.food_level);
-        self.send_health();
+        Some(food_event.food_level.min(20))
     }
 
     pub fn get_saturation(&self) -> f32 {
@@ -6016,7 +6447,7 @@ impl Player {
         log_to_console: bool,
     ) {
         let string_reason = reason.clone().map_or_else(
-            || "Banned by an operator.".to_string(),
+            || crate::net::DEFAULT_BAN_REASON.to_string(),
             pumpkin_util::text::TextComponent::get_text,
         );
         let source_str = source.unwrap_or_else(|| "Plugin".to_string());
@@ -6087,7 +6518,7 @@ impl Player {
             return;
         };
         let string_reason = reason.clone().map_or_else(
-            || "Banned by an operator.".to_string(),
+            || crate::net::DEFAULT_BAN_REASON.to_string(),
             pumpkin_util::text::TextComponent::get_text,
         );
         let source_str = source.unwrap_or_else(|| "Plugin".to_string());
@@ -6137,6 +6568,59 @@ impl Player {
         }
     }
 
+    /// Vanilla `ServerGamePacketListenerImpl.tick`: a teleport the client has not confirmed after
+    /// 20 ticks is sent again. Without it a lost confirm froze the player's server position for
+    /// good (moves are ignored while awaiting), so every block action was "out of reach".
+    pub fn tick_awaiting_teleport(&self) {
+        let pending = *self
+            .awaiting_teleport
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let Some((id, position)) = pending else {
+            self.awaiting_teleport_ticks.store(0, Ordering::Relaxed);
+            return;
+        };
+        if self.awaiting_teleport_ticks.fetch_add(1, Ordering::Relaxed) + 1 < 20 {
+            return;
+        }
+        self.awaiting_teleport_ticks.store(0, Ordering::Relaxed);
+        let entity = &self.living_entity.entity;
+        self.try_send_client_packet(&CPlayerPosition::new(
+            id,
+            position,
+            Vector3::new(0.0, 0.0, 0.0),
+            entity.yaw.load(),
+            entity.pitch.load(),
+            Vec::new(),
+        ));
+    }
+
+    /// Server-side view used in the out-of-reach warning.
+    #[must_use]
+    pub fn reach_debug(&self, position: &BlockPos) -> String {
+        let pos = self.living_entity.entity.pos.load();
+        let eye = pos.y + self.living_entity.entity.get_eye_height();
+        let b = position.0;
+        let d = ((f64::from(b.x) + 0.5 - pos.x).powi(2)
+            + (f64::from(b.y) + 0.5 - eye).powi(2)
+            + (f64::from(b.z) + 0.5 - pos.z).powi(2))
+        .sqrt();
+        let awaiting = self
+            .awaiting_teleport
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .is_some();
+        format!(
+            "(server pos {:.1}, {:.1}, {:.1}, distance {d:.1}, range {:.1}, awaiting teleport {awaiting} for {} ticks, vehicle {})",
+            pos.x,
+            pos.y,
+            pos.z,
+            self.block_interaction_range(),
+            self.awaiting_teleport_ticks.load(Ordering::Relaxed),
+            self.living_entity.entity.has_vehicle()
+        )
+    }
+
     pub fn tick_client_load_timeout(&self) {
         if !self.supports_player_loaded() {
             return;
@@ -6160,7 +6644,33 @@ impl Player {
         );
     }
 
-    pub fn handle_killed(&self, death_msg: &TextComponent) {
+    /// What the player drops when dying now, nothing with the keep inventory game rule.
+    pub(crate) fn death_drops(&self) -> Vec<ItemStack> {
+        if self.world().level_info.load().game_rules.keep_inventory {
+            return Vec::new();
+        }
+        let inventory = self.inventory();
+        let main = inventory
+            .main_inventory
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let equipment = inventory
+            .entity_equipment
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        main.iter()
+            .chain(equipment.equipment.values())
+            .filter(|stack| !stack.is_empty() && !prevents_equipment_drop(stack))
+            .cloned()
+            .collect()
+    }
+
+    pub fn handle_killed(
+        &self,
+        death_msg: &TextComponent,
+        drops: Vec<ItemStack>,
+        keep_inventory: bool,
+    ) {
         self.release_shoulders();
         self.trigger_advancement(
             crate::entity::player::advancement::trigger::AdvancementTrigger::PlayerKilled,
@@ -6177,42 +6687,31 @@ impl Player {
             BlockPos::floored_v(self.position()),
         ));
 
-        let keep_inventory = { self.world().level_info.load().game_rules.keep_inventory };
-
         if !keep_inventory {
-            let (main_inv, equipment) = {
-                let inventory = self.inventory();
-                let mut main_inv = inventory
-                    .main_inventory
-                    .write()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
-                let mut equipment = inventory
-                    .entity_equipment
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
-                (
-                    std::mem::replace(
-                        &mut *main_inv,
-                        std::array::from_fn(|_| ItemStack::EMPTY.clone()),
-                    ),
-                    std::mem::take(&mut equipment.equipment),
-                )
-            };
-            for stack in main_inv.into_iter().chain(equipment.into_values()) {
-                if stack.is_empty() || prevents_equipment_drop(&stack) {
-                    continue;
-                }
-                self.increment_stat(
-                    statistics::StatisticCategory::Dropped,
-                    stack.item.id as i32,
-                    stack.item_count as i32,
-                );
-                self.increment_custom_stat(
-                    statistics::CustomStatistic::Drop,
-                    stack.item_count as i32,
-                );
-                self.world().drop_stack(&block_pos, stack);
+            let inventory = self.inventory();
+            inventory
+                .main_inventory
+                .write()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .fill(ItemStack::EMPTY.clone());
+            inventory
+                .entity_equipment
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .equipment
+                .clear();
+        }
+        for stack in drops {
+            if stack.is_empty() {
+                continue;
             }
+            self.increment_stat(
+                statistics::StatisticCategory::Dropped,
+                stack.item.id as i32,
+                stack.item_count as i32,
+            );
+            self.increment_custom_stat(statistics::CustomStatistic::Drop, stack.item_count as i32);
+            self.world().drop_stack(&block_pos, stack);
         }
 
         // Reset air supply & drowning ticks on death
@@ -6300,17 +6799,15 @@ impl Player {
             .entity
             .no_physics
             .store(gamemode == GameMode::Spectator, Ordering::Relaxed);
-        self.living_entity
-            .entity
-            .world
-            .load()
-            .broadcast_packet_all(&CPlayerInfoUpdate::new(
+        self.world().for_every_world(|world| {
+            world.broadcast_packet_all(&CPlayerInfoUpdate::new(
                 PlayerInfoFlags::UPDATE_GAME_MODE.bits(),
                 &[pumpkin_protocol::java::client::play::Player {
                     uuid: self.gameprofile.id,
                     actions: &[PlayerAction::UpdateGameMode((gamemode as i32).into())],
                 }],
             ));
+        });
 
         self.client.try_enqueue_packet_editioned(
             &CGameEvent::new(GameEvent::ChangeGameMode, gamemode as i32 as f32),
@@ -6396,7 +6893,7 @@ impl Player {
             }
             self.apply_tool_damage_for_block_break(state);
             if block_drop {
-                self.add_exhaustion(MINE_BLOCK_EXHAUSTION);
+                self.add_exhaustion(MINE_BLOCK_EXHAUSTION, "BLOCK_MINED");
             }
             let item_id = held.item.id;
             self.increment_stat(statistics::StatisticCategory::Used, item_id as i32, 1);
@@ -6511,6 +7008,33 @@ impl Player {
         u32::from(i.max(j))
     }
 
+    /// The language Pumpkin's own texts are sent in to this player.
+    pub fn text_locale(&self) -> Locale {
+        Locale::from_str(&self.config.load().locale).unwrap_or(Locale::EnUs)
+    }
+
+    /// Sends a chat line without a signature, such as `/say`, on either edition.
+    pub fn send_broadcast(
+        &self,
+        message: &TextComponent,
+        chat_type: u8,
+        sender_name: &TextComponent,
+        target_name: Option<&TextComponent>,
+    ) {
+        let locale = self.text_locale();
+        let message = message.clone().localized(locale);
+        let sender_name = sender_name.clone().localized(locale);
+        self.try_enqueue_packet_editioned(
+            &CDisguisedChatMessage::new(
+                &message,
+                (chat_type + 1).into(),
+                &sender_name,
+                target_name,
+            ),
+            &SText::new(message.clone().get_text(), sender_name.clone().get_text()),
+        );
+    }
+
     pub fn send_message(
         &self,
         message: &TextComponent,
@@ -6521,21 +7045,84 @@ impl Player {
         self.try_send_client_packet(&CDisguisedChatMessage::new(
             message,
             (chat_type + 1).into(),
-            sender_name,
+            &sender_name.clone().localized(self.text_locale()),
             target_name,
         ));
     }
 
+    pub(crate) fn drop_pending_items(&self) {
+        let items = std::mem::take(
+            &mut *self
+                .pending_drops
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+        );
+        for item in items {
+            self.drop_item(item);
+        }
+    }
+
+    /// Gives a stack back whose drop a plugin cancelled, to the selected slot if that is free.
+    fn take_back_drop(&self, mut stack: ItemStack) {
+        if self.inventory.held_item().is_empty() {
+            self.inventory.set_held_item(stack);
+        } else {
+            self.inventory.insert_stack_anywhere(&mut stack);
+            if !stack.is_empty() {
+                self.spawn_dropped_item(self.dropped_item_entity(stack));
+            }
+        }
+        self.inventory_changed.store(true, Ordering::Relaxed);
+        self.current_screen_handler
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .sync_state();
+    }
+
+    /// Drops the stack unless a plugin cancels it, then the player keeps it.
     pub fn drop_item(&self, item_stack: ItemStack) {
-        self.increment_stat(
-            statistics::StatisticCategory::Dropped,
-            item_stack.item.id as i32,
-            item_stack.item_count as i32,
-        );
-        self.increment_custom_stat(
-            statistics::CustomStatistic::Drop,
-            item_stack.item_count as i32,
-        );
+        let world = self.world();
+        let item = self.dropped_item_entity(item_stack.clone());
+        if !self.living_entity.is_dead_or_dying()
+            && let Some(server) = world.server.upgrade()
+            && let Some(player) = world.get_player_by_uuid(self.gameprofile.id)
+        {
+            let mut event =
+                crate::plugin::api::events::player::player_drop_item::PlayerDropItemEvent::new(
+                    player,
+                    item_stack.item.registry_key.to_string(),
+                    item_stack.item_count,
+                    item.get_entity().entity_id,
+                );
+            let entity: Arc<dyn EntityBase> = item.clone();
+            event = world.while_spawning(&entity, || {
+                server.plugin_manager.fire_blocking(&server, event)
+            });
+            if event.cancelled {
+                self.take_back_drop(item_stack);
+                return;
+            }
+        }
+        self.spawn_dropped_item(item);
+    }
+
+    fn spawn_dropped_item(&self, item: Arc<ItemEntity>) {
+        let (id, count) = {
+            // A plugin may have changed the stack.
+            let stack = item
+                .get_item_stack()
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            (stack.item.id as i32, i32::from(stack.item_count))
+        };
+        self.increment_stat(statistics::StatisticCategory::Dropped, id, count);
+        self.increment_custom_stat(statistics::CustomStatistic::Drop, count);
+        self.world().spawn_entity(item);
+    }
+
+    fn dropped_item_entity(&self, item_stack: ItemStack) -> Arc<ItemEntity> {
         let item_pos = self.living_entity.entity.pos.load()
             + Vector3::new(0.0, self.living_entity.entity.get_eye_height() - 0.3, 0.0);
         let entity = Entity::new(self.world(), item_pos, &EntityType::ITEM);
@@ -6557,10 +7144,9 @@ impl Player {
         );
 
         // TODO: Merge stacks together
-        let item_entity = Arc::new(ItemEntity::new_with_velocity(
+        Arc::new(ItemEntity::new_with_velocity(
             entity, item_stack, velocity, 40,
-        ));
-        self.world().spawn_entity(item_entity);
+        ))
     }
 
     pub fn drop_held_item(&self, drop_stack: bool) {
@@ -6573,26 +7159,13 @@ impl Player {
         let drop_amount = if drop_stack { item_stack.item_count } else { 1 };
         let dropped_stack = item_stack.copy_with_count(drop_amount);
 
-        if let Some(server) = self.world().server.upgrade()
-            && let Some(player_arc) = self.world().get_player_by_uuid(self.gameprofile.id)
-        {
-            let mut event =
-                crate::plugin::api::events::player::player_drop_item::PlayerDropItemEvent::new(
-                    player_arc,
-                    dropped_stack.item.registry_key.to_string(),
-                    dropped_stack.item_count,
-                );
-            event = server.plugin_manager.fire_blocking(&server, event);
-            if event.cancelled {
-                return;
-            }
-        }
-
         item_stack.decrement(drop_amount);
         let updated_stack = item_stack.clone();
-        self.inventory().set_held_item(updated_stack.clone());
+        self.inventory().set_held_item(updated_stack);
 
         self.drop_item(dropped_stack);
+        // A cancelled drop is back in the hand.
+        let updated_stack = self.inventory().held_item();
 
         let inv: Arc<dyn Inventory> = self.inventory.clone();
         let screen_binding = self
@@ -6649,8 +7222,9 @@ impl Player {
     }
 
     pub fn send_system_message_raw(&self, text: &TextComponent, overlay: bool) {
+        let locale = self.text_locale();
+        let text = &text.clone().localized(locale);
         let je_packet = CSystemChatMessage::new(text, overlay);
-        let locale = Locale::from_str(&self.config.load().locale).unwrap_or(Locale::EnUs);
         let be_packet = match &*text.0.content {
             pumpkin_util::text::TextContent::Translate {
                 translate,
@@ -6790,16 +7364,15 @@ impl Player {
 
     pub fn tick_maps(&self, server: &Server) {
         use pumpkin_data::data_component_impl::MapIdImpl;
-        use pumpkin_data::item::Item;
 
         self.tick_inventory_item_components(server);
 
         for hand in Hand::all() {
             let stack = self.inventory().get_stack_in_hand(hand);
 
-            if stack.item.id == Item::FILLED_MAP.id
-                && let Some(map_id_comp) = stack.get_data_component::<MapIdImpl>()
-            {
+            // Any map item with a map id: 26.x explorer maps (woodland_mansion_map, ...) are
+            // their own items, not filled_map.
+            if let Some(map_id_comp) = stack.get_data_component::<MapIdImpl>() {
                 let map_id = map_id_comp.id;
                 if let Some(map_data_arc) = server.map_manager.get_map(map_id)
                     && let Ok(mut map_data) = map_data_arc.try_lock()
@@ -6809,7 +7382,8 @@ impl Player {
                     }
 
                     let tick_count = self.tick_counter.load(Ordering::Relaxed);
-                    if map_data.dirty || tick_count % 10 == 0 {
+                    if tick_count % 10 == 0 || !map_data.synced_players.contains(&self.entity_id())
+                    {
                         let scale = 1 << map_data.scale;
                         let pos = self.position();
                         let dx = pos.x - map_data.center_x as f64;
@@ -6833,43 +7407,14 @@ impl Player {
                             &pumpkin_data::map_decoration::MapDecorationType::PLAYER
                         };
 
-                        let mut icons = vec![MapIcon {
+                        let holder = MapIcon {
                             icon_type: VarInt(decoration_type.id as i32),
                             x: icon_x,
                             z: icon_z,
                             direction: icon_direction,
                             display_name: None,
-                        }];
-                        icons.extend(map_data.decorations.iter().map(|decoration| {
-                            MapIcon {
-                                icon_type: VarInt(decoration.icon_type),
-                                x: decoration.x,
-                                z: decoration.z,
-                                direction: decoration.direction,
-                                display_name: decoration
-                                    .display_name
-                                    .as_ref()
-                                    .map(|name| TextComponent::text(name.clone())),
-                            }
-                        }));
-
-                        let data = map_data.dirty.then(|| MapPatch {
-                            columns: 128,
-                            rows: 128,
-                            x: 0,
-                            z: 0,
-                            data: &*map_data.colors,
-                        });
-
-                        self.try_send_client_packet(&CMapItemData {
-                            map_id: VarInt(map_id),
-                            scale: map_data.scale,
-                            tracking_position: true,
-                            locked: map_data.locked,
-                            icons: Some(&icons),
-                            data,
-                        });
-                        map_data.dirty = false;
+                        };
+                        map_data.send_to(map_id, self, vec![holder]);
                     }
                 }
             }
@@ -6987,22 +7532,22 @@ impl Player {
     }
 
     pub fn remove_effect(&self, effect_type: &'static StatusEffect) -> bool {
-        let effect_id = VarInt(i32::from(effect_type.id));
-        self.try_send_client_packet(
-            &pumpkin_protocol::java::client::play::CRemoveMobEffect::new(
-                self.entity_id().into(),
-                effect_id,
-            ),
-        );
-
-        self.living_entity.remove_effect(effect_type)
+        let removed = self.living_entity.remove_effect(effect_type);
+        if removed {
+            let effect_id = VarInt(i32::from(effect_type.id));
+            self.try_send_client_packet(
+                &pumpkin_protocol::java::client::play::CRemoveMobEffect::new(
+                    self.entity_id().into(),
+                    effect_id,
+                ),
+            );
+        }
+        removed
 
         // TODO broadcast metadata
     }
 
     pub fn remove_all_effects(&self) -> bool {
-        let mut succeeded = false;
-        let mut effect_list = vec![];
         let effects: Vec<_> = self
             .living_entity
             .active_effects
@@ -7011,24 +7556,13 @@ impl Player {
             .keys()
             .copied()
             .collect();
-        for effect in effects {
-            effect_list.push(effect);
-            let effect_id = VarInt(i32::from(effect.id));
-            self.try_send_client_packet(
-                &pumpkin_protocol::java::client::play::CRemoveMobEffect::new(
-                    self.entity_id().into(),
-                    effect_id,
-                ),
-            );
-            succeeded = true;
-        }
-
-        // Need to remove effects afterward here because there would be a deadlock if this is done in the for loop.
-        for effect in effect_list {
-            self.living_entity.remove_effect(effect);
-        }
-
-        succeeded
+        crate::entity::effect::clearing(|| {
+            let mut succeeded = false;
+            for effect in effects {
+                succeeded |= self.remove_effect(effect);
+            }
+            succeeded
+        })
     }
 
     /// Add experience levels to the player.
@@ -7082,7 +7616,7 @@ impl Player {
         self.set_experience(new_level, progress, new_points);
     }
 
-    pub fn apply_mending_from_xp(&self, mut xp: i32) -> i32 {
+    pub fn apply_mending_from_xp(&self, mut xp: i32, orb_id: i32) -> i32 {
         if xp <= 0 {
             return xp;
         }
@@ -7114,12 +7648,13 @@ impl Player {
         let idx = rand::random::<u32>() as usize % candidates.len();
         let (slot_index, equipment_slot, mut stack) = candidates.swap_remove(idx);
 
-        let repaired = stack.repair_item(xp.saturating_mul(2));
+        let worn = stack.clone();
+        let mut repaired = stack.repair_item(xp.saturating_mul(2));
         if repaired <= 0 {
             return xp;
         }
 
-        let xp_used = (repaired + 1) / 2;
+        let mut xp_used = (repaired + 1) / 2;
 
         if let Some(player_arc) = self.world().get_player_by_uuid(self.gameprofile.id)
             && let Some(server) = self.world().server.upgrade()
@@ -7130,11 +7665,26 @@ impl Player {
                     item_name: stack.item.registry_key.to_string(),
                     repair_amount: repaired,
                     exp_consumed: xp_used,
+                    item: worn.clone(),
+                    slot: match slot_index {
+                        PlayerInventory::OFF_HAND_SLOT => "OFF_HAND",
+                        _ if slot_index == selected_slot => "HAND",
+                        _ if equipment_slot == EquipmentSlot::HEAD => "HEAD",
+                        _ if equipment_slot == EquipmentSlot::CHEST => "CHEST",
+                        _ if equipment_slot == EquipmentSlot::LEGS => "LEGS",
+                        _ => "FEET",
+                    },
+                    orb_id,
                     cancelled: false,
                 };
             event = server.plugin_manager.fire_blocking(&server, event);
             if event.cancelled {
                 return xp;
+            }
+            if event.repair_amount != repaired {
+                repaired = event.repair_amount.clamp(0, worn.get_damage());
+                stack.set_damage(worn.get_damage() - repaired);
+                xp_used = ((repaired + 1) / 2).min(xp);
             }
         }
 
@@ -7203,14 +7753,10 @@ impl Player {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone();
 
-        let window_type = {
-            let mut handler = current_screen_handler
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            let wt = handler.window_type();
-            handler.on_closed(self);
-            wt
-        };
+        let window_type = current_screen_handler
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .window_type();
 
         let world = self.living_entity.entity.world.load();
         let server = world.server.upgrade();
@@ -7224,6 +7770,11 @@ impl Player {
                 );
             server.plugin_manager.fire_blocking(&server, event);
         }
+
+        current_screen_handler
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .on_closed(self);
 
         let player_screen_handler: Arc<std::sync::Mutex<dyn ScreenHandler>> =
             self.player_screen_handler.clone();
@@ -7259,16 +7810,6 @@ impl Player {
     pub fn on_rename_item(self: &Arc<Self>, packet: &SRenameItem<'_>) {
         self.update_last_action_time();
 
-        let prepare_event =
-            crate::plugin::api::events::inventory::prepare_anvil::PrepareAnvilEvent::new(
-                self.clone(),
-                packet.item_name.to_string(),
-                1,
-            );
-        if let Some(server) = self.world().server.upgrade() {
-            server.plugin_manager.fire_blocking(&server, prepare_event);
-        }
-
         let screen_handler_arc = self
             .current_screen_handler
             .lock()
@@ -7284,6 +7825,12 @@ impl Player {
         {
             anvil_handler.set_item_name(packet.item_name, self.has_infinite_materials());
         }
+        drop(screen_handler);
+        self.prepare_result();
+        screen_handler_arc
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .send_content_updates();
     }
 
     pub fn open_handled_screen(
@@ -7326,8 +7873,6 @@ impl Player {
             self.close_handled_screen();
         }
 
-        let world = self.world();
-
         self.increment_screen_handler_sync_id();
 
         if let Some(screen_handler) = screen_handler_factory.create_screen_handler(
@@ -7346,6 +7891,17 @@ impl Player {
                 (screen_handler_temp.sync_id(), window_type)
             };
 
+            // Plugins may look into the window while they are asked, so it has to be the open one by now.
+            *self
+                .open_window_title
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(display_name.clone());
+            self.open_container_pos.store(block_pos);
+            *self
+                .current_screen_handler
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = screen_handler.clone();
+            let world = self.world();
             if let Some(server) = world.server.upgrade()
                 && let Some(player_arc) = world.get_player_by_uuid(self.gameprofile.id)
             {
@@ -7357,11 +7913,27 @@ impl Player {
                         Some(window_type),
                     );
                 event = server.plugin_manager.fire_blocking(&server, event);
+                let still_open = Arc::ptr_eq(
+                    &self
+                        .current_screen_handler
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner),
+                    &screen_handler,
+                );
+                if !still_open {
+                    return None;
+                }
                 if event.cancelled {
                     screen_handler
                         .lock()
                         .unwrap_or_else(std::sync::PoisonError::into_inner)
                         .on_closed(self);
+                    self.open_container_pos.store(None);
+                    *self
+                        .current_screen_handler
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner) =
+                        self.player_screen_handler.clone();
                     return None;
                 }
             }
@@ -7660,22 +8232,29 @@ impl Player {
             SlotActionType::PickupAll => ClickType::DoubleClick,
         };
 
+        let mode = match packet.mode {
+            SlotActionType::Pickup => 0,
+            SlotActionType::QuickMove => 1,
+            SlotActionType::Swap => 2,
+            SlotActionType::Clone => 3,
+            SlotActionType::Throw => 4,
+            SlotActionType::QuickCraft => 5,
+            SlotActionType::PickupAll => 6,
+        };
         if i32::from(sync_id) != packet.sync_id.0 {
-            send_cancellable_blocking! {{
-                server;
-                InventoryClickEvent::new(
-                    self,
-                    window_type,
-                    click_type,
-                    slot,
-                    raw_slot,
-                    None,
-                    cursor_item,
-                    i32::from(hotbar_button),
-                );
-                'after: {}
-                'cancelled: {}
-            }}
+            // Not our window (a plugin menu): hand the raw click to whoever opened it.
+            let mut event = InventoryClickEvent::new(
+                self,
+                window_type,
+                click_type,
+                slot,
+                raw_slot,
+                None,
+                cursor_item,
+                i32::from(hotbar_button),
+            );
+            event.foreign_window = Some((packet.sync_id.0, mode, i32::from(packet.button)));
+            let _ = server.plugin_manager.fire_blocking(server, event);
             return;
         }
 
@@ -7720,24 +8299,22 @@ impl Player {
                 .cancel();
         };
 
-        send_cancellable_blocking! {{
-            server;
-            InventoryClickEvent::new(
-                self,
-                window_type,
-                click_type,
-                slot,
-                raw_slot,
-                clicked_item.clone(),
-                cursor_item,
-                i32::from(hotbar_button),
-            );
-            'after: {}
-            'cancelled: {
-                cancel_screen();
-                return;
-            }
-        }}
+        let mut click_event = InventoryClickEvent::new(
+            self,
+            window_type,
+            click_type,
+            slot,
+            raw_slot,
+            clicked_item.clone(),
+            cursor_item,
+            i32::from(hotbar_button),
+        );
+        click_event.packet_action = Some((mode, i32::from(packet.button)));
+        click_event = server.plugin_manager.fire_blocking(server, click_event);
+        if click_event.cancelled {
+            cancel_screen();
+            return;
+        }
 
         let mut interact_event =
             crate::plugin::api::events::inventory::inventory_interact::InventoryInteractEvent::new(
@@ -7751,7 +8328,16 @@ impl Player {
             return;
         }
 
+        // Slot 0 is only the crafting result in these two; in a chest it is an ordinary slot.
+        let player_screen = Arc::ptr_eq(
+            &self
+                .current_screen_handler
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+            &(self.player_screen_handler.clone() as Arc<std::sync::Mutex<dyn ScreenHandler>>),
+        );
         if slot == 0
+            && (player_screen || window_type == Some(WindowType::Crafting))
             && let Some(ref stack) = clicked_item
             && !stack.is_empty()
         {
@@ -7760,19 +8346,20 @@ impl Player {
                     self.clone(),
                     stack.item.registry_key.to_string(),
                 );
-            let mut prep_craft =
-                crate::plugin::api::events::inventory::prepare_item_craft::PrepareItemCraftEvent::new(
-                    self.clone(),
-                    stack.item.registry_key.to_string(),
-                );
             if let Some(server) = self.world().server.upgrade() {
                 craft_event = server.plugin_manager.fire_blocking(&server, craft_event);
-                prep_craft = server.plugin_manager.fire_blocking(&server, prep_craft);
             }
-            if craft_event.cancelled || prep_craft.cancelled {
+            if craft_event.cancelled {
                 cancel_screen();
                 return;
             }
+        }
+
+        if window_type == Some(WindowType::Merchant)
+            && !self.may_trade(i32::from(slot), i32::from(packet.button), &packet.mode)
+        {
+            cancel_screen();
+            return;
         }
 
         if window_type == Some(WindowType::Smithing)
@@ -7785,14 +8372,8 @@ impl Player {
                     self.clone(),
                     stack.item.registry_key.to_string(),
                 );
-            let prep_smith =
-                crate::plugin::api::events::inventory::prepare_smithing::PrepareSmithingEvent::new(
-                    self.clone(),
-                    Some(stack.item.registry_key.to_string()),
-                );
             if let Some(server) = self.world().server.upgrade() {
                 smith_event = server.plugin_manager.fire_blocking(&server, smith_event);
-                server.plugin_manager.fire_blocking(&server, prep_smith);
             }
             if smith_event.cancelled {
                 cancel_screen();
@@ -7800,53 +8381,29 @@ impl Player {
             }
         }
 
-        if (window_type == Some(WindowType::Furnace)
-            || window_type == Some(WindowType::BlastFurnace)
-            || window_type == Some(WindowType::Smoker))
-            && slot == 2
-            && let Some(ref stack) = clicked_item
-            && !stack.is_empty()
-        {
-            let extract_event =
-                crate::plugin::api::events::inventory::furnace_extract::FurnaceExtractEvent::new(
-                    self.clone(),
-                    pumpkin_util::math::position::BlockPos::new(0, 0, 0),
-                    stack.item.registry_key.to_string(),
-                    stack.item_count as u32,
-                    0.0,
-                );
-            if let Some(server) = self.world().server.upgrade() {
-                server.plugin_manager.fire_blocking(&server, extract_event);
-            }
-        }
+        let furnace_result = clicked_item.filter(|stack| {
+            slot == 2
+                && !stack.is_empty()
+                && matches!(
+                    window_type,
+                    Some(WindowType::Furnace | WindowType::BlastFurnace | WindowType::Smoker)
+                )
+        });
 
-        if window_type == Some(WindowType::Grindstone)
-            && let Some(ref stack) = clicked_item
-        {
-            let prep_grindstone =
-                crate::plugin::api::events::inventory::prepare_grindstone::PrepareGrindstoneEvent::new(
-                    self.clone(),
-                    if stack.is_empty() { None } else { Some(stack.item.registry_key.to_string()) },
-                );
-            if let Some(server) = self.world().server.upgrade() {
-                server
-                    .plugin_manager
-                    .fire_blocking(&server, prep_grindstone);
-            }
-        }
-
-        if let Some(ref stack) = clicked_item {
-            let prep_result =
-                crate::plugin::api::events::inventory::prepare_inventory_result::PrepareInventoryResultEvent::new(
-                    self.clone(),
-                    if stack.is_empty() { None } else { Some(stack.item.registry_key.to_string()) },
-                );
-            if let Some(server) = self.world().server.upgrade() {
-                server.plugin_manager.fire_blocking(&server, prep_result);
-            }
-        }
-
-        if packet.mode == SlotActionType::QuickCraft {
+        // Only the end of a drag over several slots changes anything (and is what Bukkit asks about).
+        let dragged = (packet.button & 3) == 2
+            && self
+                .current_screen_handler
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .clone()
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .get_behaviour()
+                .drag_slots
+                .len()
+                > 1;
+        if packet.mode == SlotActionType::QuickCraft && dragged {
             let mut drag_event =
                 crate::plugin::api::events::inventory::inventory_drag::InventoryDragEvent::new(
                     self.clone(),
@@ -7855,6 +8412,17 @@ impl Player {
                 drag_event = server.plugin_manager.fire_blocking(&server, drag_event);
             }
             if drag_event.cancelled {
+                let screen_handler = self
+                    .current_screen_handler
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .clone();
+                screen_handler
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .get_behaviour_mut()
+                    .drag_slots
+                    .clear();
                 cancel_screen();
                 return;
             }
@@ -7876,12 +8444,21 @@ impl Player {
                 .load(Ordering::Relaxed) as i32);
 
         screen_handler.disable_sync();
+        if furnace_result.is_some() {
+            *self
+                .furnace_experience
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(0);
+        }
         screen_handler.on_slot_click(
             i32::from(slot),
             i32::from(packet.button),
             packet.mode.clone(),
             self.as_ref(),
         );
+        let furnace_left = furnace_result
+            .is_some()
+            .then(|| screen_handler.get_behaviour().slots[2].get_cloned_stack());
 
         for (key, value) in packet.array_of_changed_slots {
             screen_handler.set_received_hash(key as usize, value);
@@ -7889,12 +8466,337 @@ impl Player {
 
         screen_handler.set_received_cursor_hash(packet.carried_item);
         screen_handler.enable_sync();
+        drop(screen_handler);
+        if let (Some(result), Some(left)) = (furnace_result, furnace_left) {
+            self.furnace_extracted(&result, &left);
+        }
+        self.prepare_result();
+        let mut screen_handler = screen_handler_arc
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
 
         if not_in_sync {
             screen_handler.update_to_client();
         } else {
             screen_handler.send_content_updates();
         }
+    }
+
+    /// Asks plugins about the trade a click in a merchant's window makes.
+    // shortcut: a shift-click that trades several times asks once, until a plugin counts trades.
+    pub fn may_trade(&self, slot: i32, button: i32, mode: &SlotActionType) -> bool {
+        use crate::plugin::api::events::small::Small;
+        use pumpkin_inventory::merchant::merchant_screen_handler::{
+            MerchantScreenHandler, TradeTerms,
+        };
+        let screen = self
+            .current_screen_handler
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        let trade = {
+            let mut screen = screen
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let Some(window) = screen.as_any_mut().downcast_mut::<MerchantScreenHandler>() else {
+                return true;
+            };
+            window.terms = None;
+            window
+                .offer_taken_by(slot, button, mode, self)
+                .zip(window.merchant)
+                .map(|(offer, merchant)| (offer, merchant, window.offers[offer].reward_exp))
+        };
+        let Some((offer, merchant, reward_exp)) = trade else {
+            return true;
+        };
+        // Nothing may be locked while plugins look at the window and the merchant.
+        let Some(event) = Small::Trade.ask(&self.world(), |event| {
+            event.entity = Some(self.entity_id());
+            event.other = Some(merchant);
+            event.value = offer as i32;
+            event.second_value = 1;
+            event.flag = reward_exp;
+        }) else {
+            return true;
+        };
+        if let Some(window) = screen
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .as_any_mut()
+            .downcast_mut::<MerchantScreenHandler>()
+        {
+            window.terms = Some(TradeTerms {
+                reward_exp: event.flag,
+                count_use: event.second_value != 0,
+            });
+        }
+        !event.cancelled
+    }
+
+    fn furnace_extracted(self: &Arc<Self>, result: &ItemStack, left: &ItemStack) {
+        let experience = self
+            .furnace_experience
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take()
+            .unwrap_or_default();
+        let taken = result.item_count.saturating_sub(left.item_count);
+        if taken == 0 {
+            return;
+        }
+        let mut event =
+            crate::plugin::api::events::inventory::furnace_extract::FurnaceExtractEvent::new(
+                self.clone(),
+                self.open_container_pos
+                    .load()
+                    .unwrap_or_else(|| BlockPos::new(0, 0, 0)),
+                result.item.registry_key.to_string(),
+                u32::from(taken),
+                experience as f32,
+            );
+        if let Some(server) = self.world().server.upgrade() {
+            event = server.plugin_manager.fire_blocking(&server, event);
+        }
+        self.award_experience(event.exp_gained as i32);
+    }
+
+    /// Shows plugins the result of a crafting-type window whenever its contents changed. Whoever answers puts
+    /// another result in with `Slot::set_by_plugin`. Never call this with the screen handler locked.
+    pub fn prepare_result(self: &Arc<Self>) {
+        use crate::plugin::api::events::inventory::{
+            prepare_anvil::PrepareAnvilEvent, prepare_grindstone::PrepareGrindstoneEvent,
+            prepare_inventory_result::PrepareInventoryResultEvent,
+            prepare_item_craft::PrepareItemCraftEvent, prepare_smithing::PrepareSmithingEvent,
+        };
+
+        let screen_handler = self
+            .current_screen_handler
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        let own_inventory = Arc::as_ptr(&self.inventory).cast::<()>();
+        let contents = || {
+            let screen_handler = screen_handler
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let stacks: Vec<ItemStack> = screen_handler
+                .get_behaviour()
+                .slots
+                .iter()
+                .filter(|slot| Arc::as_ptr(&slot.get_inventory()).cast::<()>() != own_inventory)
+                .map(|slot| slot.get_cloned_stack())
+                .collect();
+            (screen_handler.sync_id(), stacks)
+        };
+        let (window_type, result_slot, rename_text, repair_cost) = {
+            let screen_handler = screen_handler
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let window_type = screen_handler.window_type();
+            let result_slot = match window_type {
+                None if screen_handler.as_any().is::<PlayerScreenHandler>() => 0,
+                Some(WindowType::Crafting) => 0,
+                Some(WindowType::Stonecutter) => 1,
+                Some(WindowType::Anvil | WindowType::Grindstone | WindowType::CartographyTable) => {
+                    2
+                }
+                Some(WindowType::Smithing | WindowType::Loom) => 3,
+                _ => return,
+            };
+            let anvil = screen_handler
+                .as_any()
+                .downcast_ref::<pumpkin_inventory::anvil::AnvilScreenHandler>();
+            (
+                window_type,
+                screen_handler.get_behaviour().slots[result_slot].clone(),
+                anvil.and_then(|anvil| anvil.item_name.clone()),
+                anvil.map_or(0, |anvil| anvil.repair_cost.load(Ordering::Relaxed)),
+            )
+        };
+
+        let now = contents();
+        {
+            let mut asked = self
+                .prepared_window
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let same = asked.0 == now.0
+                && asked.1.len() == now.1.len()
+                && asked.1.iter().zip(&now.1).all(|(a, b)| {
+                    a.item_count == b.item_count
+                        && (a.is_empty() || a.are_items_and_components_equal(b))
+                });
+            let untouched = asked.0 != now.0 || asked.1.is_empty();
+            if same || (untouched && now.1.iter().all(ItemStack::is_empty)) {
+                *asked = now;
+                return;
+            }
+        }
+        {
+            let _screen_handler = screen_handler
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            result_slot.forget_plugin_result();
+        }
+
+        let Some(server) = self.world().server.upgrade() else {
+            return;
+        };
+        let result = result_slot.get_cloned_stack();
+        let result_name = (!result.is_empty()).then(|| result.item.registry_key.to_string());
+        match window_type {
+            None | Some(WindowType::Crafting) => {
+                let mut event =
+                    PrepareItemCraftEvent::new(self.clone(), result_name.unwrap_or_default());
+                event = server.plugin_manager.fire_blocking(&server, event);
+                if event.cancelled {
+                    result_slot.set_by_plugin(ItemStack::EMPTY.clone());
+                }
+            }
+            Some(WindowType::Anvil) => {
+                let event = PrepareAnvilEvent::new(
+                    self.clone(),
+                    rename_text.unwrap_or_default(),
+                    repair_cost.max(0) as u32,
+                );
+                server.plugin_manager.fire_blocking(&server, event);
+            }
+            Some(WindowType::Grindstone) => {
+                let event = PrepareGrindstoneEvent::new(self.clone(), result_name);
+                server.plugin_manager.fire_blocking(&server, event);
+            }
+            Some(WindowType::Smithing) => {
+                let event = PrepareSmithingEvent::new(self.clone(), result_name);
+                server.plugin_manager.fire_blocking(&server, event);
+            }
+            _ => {
+                let event = PrepareInventoryResultEvent::new(self.clone(), result_name);
+                server.plugin_manager.fire_blocking(&server, event);
+            }
+        }
+        *self
+            .prepared_window
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = contents();
+    }
+
+    /// Lets plugins decide about a loom pattern or a stonecutter recipe; true when that settled the click.
+    // shortcut: Bedrock picks both along with taking the result, plugins aren't asked there.
+    fn choose_with_plugins(
+        &self,
+        window: &SharedScreenHandler,
+        packet: &SContainerButtonClick,
+    ) -> bool {
+        use pumpkin_inventory::{
+            loom_screen_handler::LoomScreenHandler,
+            stonecutter_screen_handler::StonecutterScreenHandler,
+        };
+        let Ok(button) = usize::try_from(packet.button_id.0) else {
+            return false;
+        };
+        let open = || {
+            window
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+        };
+        if i32::from(open().sync_id()) != packet.window_id.0 {
+            return false;
+        }
+        let short = |key: &str| key.strip_prefix("minecraft:").unwrap_or(key).to_string();
+
+        let patterns = open()
+            .as_any()
+            .downcast_ref::<LoomScreenHandler>()
+            .map(|loom| loom.selectable_patterns.clone());
+        if let Some(patterns) = patterns {
+            let Some(pattern) = patterns.get(button) else {
+                return false;
+            };
+            let Some(event) =
+                crate::plugin::api::events::small::Small::LoomPattern.ask(&self.world(), |event| {
+                    event.entity = Some(self.entity_id());
+                    event.text.clone_from(pattern);
+                })
+            else {
+                return false;
+            };
+            let mut window = open();
+            if !event.cancelled
+                && let Some(loom) = window.as_any_mut().downcast_mut::<LoomScreenHandler>()
+            {
+                // Plugins may choose one that isn't on offer.
+                let index = patterns
+                    .iter()
+                    .position(|pattern| short(pattern) == short(&event.text))
+                    .map_or(LoomScreenHandler::PATTERN_NOT_SET, |index| index as i32);
+                loom.selected_banner_pattern_index
+                    .store(index, Ordering::Relaxed);
+                loom.select_pattern(&event.text);
+            }
+            window.sync_state();
+            return true;
+        }
+
+        let recipes = open()
+            .as_any()
+            .downcast_ref::<StonecutterScreenHandler>()
+            .filter(|h| h.state.selected_recipe_index.load(Ordering::Relaxed) as usize != button)
+            .map(|h| {
+                let input = h.input_inventory.get_stack(0);
+                (h.get_available_recipes(&input), input)
+            });
+        let Some((recipes, input)) = recipes else {
+            return false;
+        };
+        let Some(recipe) = recipes.get(button) else {
+            return false;
+        };
+        let made =
+            |recipe: &pumpkin_inventory::stonecutter_screen_handler::StonecutterRecipeChoice| {
+                ItemStack::new(
+                    recipe.count,
+                    pumpkin_data::item::Item::from_registry_key(&short(&recipe.result_id))
+                        .unwrap_or(&pumpkin_data::item::Item::AIR),
+                )
+            };
+        let Some(event) = crate::plugin::api::events::small::Small::StonecutterRecipe.ask(
+            &self.world(),
+            |event| {
+                event.entity = Some(self.entity_id());
+                event.item = input;
+                event.second_item = made(recipe);
+                event.text = recipe.recipe_id.clone().unwrap_or_default();
+            },
+        ) else {
+            return false;
+        };
+        let mut window = open();
+        if !event.cancelled
+            && let Some(stonecutter) = window
+                .as_any_mut()
+                .downcast_mut::<StonecutterScreenHandler>()
+        {
+            let result = &event.second_item;
+            let index = recipes
+                .iter()
+                .position(|recipe| recipe.recipe_id.as_ref() == Some(&event.text))
+                .or_else(|| {
+                    recipes.iter().position(|recipe| {
+                        let made = made(recipe);
+                        recipe.recipe_id.is_none()
+                            && made.item == result.item
+                            && made.item_count == result.item_count
+                    })
+                });
+            stonecutter.set_selected_recipe(
+                index
+                    .and_then(|index| u8::try_from(index).ok())
+                    .unwrap_or(u8::MAX),
+            );
+        }
+        window.sync_state();
+        true
     }
 
     /// Handles when the player clicks a button in a container (e.g. Enchantment Table)
@@ -7904,6 +8806,9 @@ impl Player {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone();
+        if self.choose_with_plugins(&screen_handler_arc, packet) {
+            return;
+        }
 
         let lectern_take = {
             let mut screen_handler = screen_handler_arc
@@ -8040,6 +8945,14 @@ impl Player {
         self.tick_counter.load(Ordering::Relaxed) - self.item_use_start_time.load(Ordering::Relaxed)
     }
 
+    fn refuses_arrow(&self, arrow: &ItemStack) -> bool {
+        crate::plugin::api::events::small::Small::ReadyArrow.is_refused(&self.world(), |event| {
+            event.entity = Some(self.entity_id());
+            event.item = self.inventory.held_item();
+            event.second_item = arrow.clone();
+        })
+    }
+
     /// Find arrow in inventory (main hand, offhand, or inventory slots)
     pub fn find_arrow(&self) -> Option<usize> {
         let inventory = &self.inventory;
@@ -8048,6 +8961,7 @@ impl Player {
         let stack = inventory.get_slot(PlayerInventory::OFF_HAND_SLOT);
         if crate::item::items::projectile_weapon::ProjectileWeaponItem::is_arrow(stack.item)
             && stack.item_count > 0
+            && !self.refuses_arrow(&stack)
         {
             return Some(PlayerInventory::OFF_HAND_SLOT);
         }
@@ -8057,6 +8971,7 @@ impl Player {
             let stack = inventory.get_slot(slot);
             if crate::item::items::projectile_weapon::ProjectileWeaponItem::is_arrow(stack.item)
                 && stack.item_count > 0
+                && !self.refuses_arrow(&stack)
             {
                 return Some(slot);
             }
@@ -8245,11 +9160,48 @@ impl Player {
             return;
         };
 
+        let result = PlayerAdvancement::approve_award(&player, advancement, criterion, result);
         PlayerAdvancement::finish_award(&player, advancement, result);
+    }
+
+    /// Tells plugins which inventory slots changed; false when none of it may count for advancements.
+    fn tell_slot_changes(&self) -> bool {
+        let kind = crate::plugin::api::events::small::Small::SlotChange;
+        if !kind.is_wanted() {
+            return true;
+        }
+        let mut changes = Vec::new();
+        {
+            let mut known = self
+                .known_slots
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            known.resize(PlayerInventory::OFF_HAND_SLOT + 1, ItemStack::EMPTY.clone());
+            for (slot, old) in known.iter_mut().enumerate() {
+                let new = self.inventory.get_stack(slot);
+                if !old.are_equal(&new) {
+                    changes.push((slot, std::mem::replace(old, new.clone()), new));
+                }
+            }
+        }
+        let mut counts = changes.is_empty();
+        for (slot, old, new) in changes {
+            counts |= kind
+                .ask(&self.world(), |event| {
+                    event.entity = Some(self.entity_id());
+                    event.value = slot as i32;
+                    event.item = old;
+                    event.second_item = new;
+                    event.flag = true;
+                })
+                .is_none_or(|event| event.flag);
+        }
+        counts
     }
 
     pub fn check_inventory_advancements(&self) {
         if self.inventory_changed.swap(false, Ordering::Relaxed)
+            && self.tell_slot_changes()
             && let Some(p) = self.world().get_player_by_uuid(self.gameprofile.id)
         {
             p.trigger_advancement(
@@ -8592,6 +9544,10 @@ impl EntityBase for Player {
         }
     }
 
+    fn teleport_relative(&self, dx: f64, dy: f64, dz: f64) {
+        Self::teleport_relative(self, dx, dy, dz);
+    }
+
     fn get_entity(&self) -> &Entity {
         &self.living_entity.entity
     }
@@ -8659,18 +9615,6 @@ impl EntityBase for Player {
             .invulnerable
             && !self.get_entity().invulnerable.load(Ordering::Relaxed)
             && self.can_be_seen_by_anyone()
-    }
-
-    fn set_on_fire_for_ticks(&self, ticks: u32) {
-        let entity = self.get_entity();
-        let ticks = if entity.invulnerable.load(Ordering::Relaxed) {
-            1
-        } else {
-            ticks
-        };
-        if entity.fire_ticks.load(Ordering::Relaxed) < ticks as i32 {
-            entity.fire_ticks.store(ticks as i32, Ordering::Relaxed);
-        }
     }
 
     fn on_climbable(&self) -> bool {
@@ -8969,7 +9913,7 @@ impl EntityBase for Player {
         if let Some(respawn_compound) = nbt.get_compound("respawn") {
             let dim = respawn_compound
                 .get_string("dimension")
-                .and_then(|s| Dimension::from_name(s).cloned())
+                .and_then(|s| crate::world::dimension_by_name(s).cloned())
                 .unwrap_or_else(|| self.world().dimension.clone());
             let pos = if let Some(pos_array) = respawn_compound.get_int_array("pos")
                 && pos_array.len() >= 3
@@ -8998,7 +9942,7 @@ impl EntityBase for Player {
         ) {
             let dim = nbt
                 .get_string("SpawnDimension")
-                .and_then(|s| Dimension::from_name(s).cloned())
+                .and_then(|s| crate::world::dimension_by_name(s).cloned())
                 .unwrap_or_else(|| self.world().dimension.clone());
             let force = nbt.get_bool("SpawnForced").unwrap_or(false);
             *self
@@ -9025,7 +9969,12 @@ impl EntityBase for Player {
     }
 
     fn get_experience_reward(&self, _killer: Option<&dyn EntityBase>) -> u32 {
-        // vanilla: min(level * 7, 100)
+        // vanilla: min(level * 7, 100), nothing if the player keeps it
+        if self.world().level_info.load().game_rules.keep_inventory
+            || self.gamemode.load() == GameMode::Spectator
+        {
+            return 0;
+        }
         let level = self.experience_level.load(Ordering::Relaxed);
         level.saturating_mul(7).clamp(0, 100) as u32
     }
@@ -9436,7 +10385,15 @@ impl InventoryPlayer for Player {
     }
 
     fn drop_item(&self, item: ItemStack, _retain_ownership: bool) {
-        self.drop_item(item);
+        // Death drops have no drop event in Bukkit.
+        if self.living_entity.is_dead_or_dying() {
+            self.drop_item(item);
+            return;
+        }
+        self.pending_drops
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push(item);
     }
 
     fn has_infinite_materials(&self) -> bool {
@@ -9867,6 +10824,15 @@ impl InventoryPlayer for Player {
 
     fn award_experience(&self, amount: i32) {
         debug!("Player::award_experience called with amount={amount}");
+        if let Some(collected) = self
+            .furnace_experience
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .as_mut()
+        {
+            *collected += amount;
+            return;
+        }
         if amount > 0 {
             debug!("Player: adding {amount} experience points");
             let player = self.world().get_player_by_uuid(self.gameprofile.id);
@@ -9913,6 +10879,7 @@ impl InventoryPlayer for Player {
             *enchantment_id,
             *enchantment_level,
             bookshelf_count,
+            self.open_container_pos.load(),
         );
         event = server.plugin_manager.fire_blocking(&server, event);
         if event.cancelled {
@@ -9926,9 +10893,10 @@ impl InventoryPlayer for Player {
 
     fn fire_enchant_item_event(
         &self,
-        item: &ItemStack,
+        item: &mut ItemStack,
         option: i32,
-        exp_level_cost: i32,
+        exp_level_cost: &mut i32,
+        hint: (i32, i32),
         enchantments_to_add: &mut Vec<(&'static pumpkin_data::Enchantment, i32)>,
     ) -> bool {
         let Some(player_arc) = self.world().get_player_by_uuid(self.gameprofile.id) else {
@@ -9941,13 +10909,20 @@ impl InventoryPlayer for Player {
             player_arc,
             item.clone(),
             option,
-            exp_level_cost,
+            *exp_level_cost,
             enchantments_to_add.clone(),
+            self.open_container_pos.load(),
+            u8::try_from(hint.0)
+                .ok()
+                .and_then(pumpkin_data::Enchantment::from_id)
+                .map(|enchantment| (enchantment, hint.1)),
         );
         event = server.plugin_manager.fire_blocking(&server, event);
         if event.cancelled {
             return true;
         }
+        *item = event.item;
+        *exp_level_cost = event.exp_level_cost;
         *enchantments_to_add = event.enchantments_to_add;
         false
     }
@@ -9963,9 +10938,30 @@ impl InventoryPlayer for Player {
             let block = pumpkin_data::Block::from_state_id(state.id);
             if block.has_tag(&pumpkin_data::tag::Block::MINECRAFT_ANVIL) {
                 if !self.has_infinite_materials() && rand::random::<f32>() < 0.12 {
-                    if let Some(new_state) =
-                        crate::block::blocks::anvil::AnvilBlock::damage(state.id)
+                    let mut damaged = crate::block::blocks::anvil::AnvilBlock::damage(state.id);
+                    if let Some(event) =
+                        crate::plugin::api::events::small::Small::AnvilDamage.ask(&world, |event| {
+                            event.entity = Some(self.entity_id());
+                            event.block_pos = pos;
+                            event.value = damaged.map_or(0, |state| i32::from(state.as_u16()));
+                        })
                     {
+                        if event.cancelled {
+                            world.sync_world_event(
+                                pumpkin_data::world::WorldEvent::SoundAnvilUsed,
+                                pos,
+                                0,
+                            );
+                            return;
+                        }
+                        if !event.text.is_empty() {
+                            damaged = crate::block::blocks::anvil::AnvilBlock::in_state(
+                                state.id,
+                                &event.text,
+                            );
+                        }
+                    }
+                    if let Some(new_state) = damaged {
                         world.set_block_state(
                             &pos,
                             new_state,

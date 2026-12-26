@@ -124,7 +124,7 @@ impl ProjectileWeaponItem {
         copy
     }
 
-    /// Shoots projectiles matching vanilla `ProjectileWeaponItem::shoot`.
+    /// Shoots projectiles matching vanilla `ProjectileWeaponItem::shoot`, `false` if none flew.
     #[allow(clippy::too_many_arguments)]
     pub fn shoot_projectiles(
         world: &Arc<World>,
@@ -135,10 +135,11 @@ impl ProjectileWeaponItem {
         uncertainty: f32,
         is_crit: bool,
         is_creative: bool,
-    ) {
+    ) -> bool {
         if projectiles.is_empty() {
-            return;
+            return false;
         }
+        let mut shot = false;
 
         let max_angle = EnchantmentHelper::process_projectile_spread(weapon, 0.0);
         let angle_step = if projectiles.len() == 1 {
@@ -181,7 +182,8 @@ impl ProjectileWeaponItem {
                     .entity
                     .set_velocity_from(pitch, yaw + angle, 0.0, power, uncertainty);
                 let rocket_arc: Arc<dyn EntityBase> = Arc::new(rocket);
-                world.spawn_entity(rocket_arc);
+                shot |= Self::shoot_allowed(world, shooter, weapon, power, &rocket_arc)
+                    && world.spawn_entity(rocket_arc);
             } else {
                 let arrow = Self::create_projectile(
                     world.clone(),
@@ -193,8 +195,39 @@ impl ProjectileWeaponItem {
                 );
                 arrow.set_velocity_from_rotation(pitch, yaw + angle, 0.0, power, uncertainty);
                 let arrow_arc: Arc<dyn EntityBase> = Arc::new(arrow);
-                world.spawn_entity(arrow_arc);
+                shot |= Self::shoot_allowed(world, shooter, weapon, power, &arrow_arc)
+                    && world.spawn_entity(arrow_arc);
             }
         }
+        shot
+    }
+
+    /// Fires the shoot event, `false` when a plugin cancelled the shot.
+    pub(crate) fn shoot_allowed(
+        world: &Arc<World>,
+        shooter: &Entity,
+        weapon: &ItemStack,
+        power: f32,
+        projectile: &Arc<dyn EntityBase>,
+    ) -> bool {
+        let Some(server) = world.server.upgrade() else {
+            return true;
+        };
+        let mut event =
+            crate::plugin::api::events::entity::entity_shoot_bow::EntityShootBowEvent::new(
+                shooter.entity_id,
+                weapon.item.registry_key.to_string(),
+                // Bukkit's force is how far the bow was drawn.
+                if weapon.item.id == Item::BOW.id {
+                    power / Self::ARROW_SPEED_MULTIPLIER
+                } else {
+                    power
+                },
+                projectile.get_entity().entity_id,
+            );
+        event = world.while_spawning(projectile, || {
+            server.plugin_manager.fire_blocking(&server, event)
+        });
+        !event.cancelled
     }
 }

@@ -28,6 +28,19 @@ pub struct BlockPlaceEvent {
 
     /// A boolean indicating whether the player can build.
     pub can_build: bool,
+
+    /// The block it is placed against.
+    pub against_position: BlockPos,
+
+    /// The hand it is placed with.
+    pub hand: pumpkin_util::Hand,
+
+    /// Every block that changes: position, new state and the state it replaces.
+    pub blocks: Vec<(
+        BlockPos,
+        pumpkin_data::BlockStateId,
+        pumpkin_data::BlockStateId,
+    )>,
 }
 
 impl BlockPlaceEvent {
@@ -45,6 +58,9 @@ impl BlockPlaceEvent {
             block_placed_against,
             block_position,
             can_build,
+            against_position: block_position,
+            hand: pumpkin_util::Hand::Right,
+            blocks: Vec::new(),
             cancelled: false,
         }
     }

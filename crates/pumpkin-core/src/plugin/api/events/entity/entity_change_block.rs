@@ -11,15 +11,24 @@ pub struct EntityChangeBlockEvent {
     pub block_pos: BlockPos,
     /// The new block state identifier.
     pub new_block: String,
+
+    /// What the block turns into.
+    pub new_state_id: pumpkin_data::BlockStateId,
 }
 
 impl EntityChangeBlockEvent {
     #[must_use]
-    pub const fn new(entity_id: i32, block_pos: BlockPos, new_block: String) -> Self {
+    pub const fn new(
+        entity_id: i32,
+        block_pos: BlockPos,
+        new_block: String,
+        new_state_id: pumpkin_data::BlockStateId,
+    ) -> Self {
         Self {
             entity_id,
             block_pos,
             new_block,
+            new_state_id,
             cancelled: false,
         }
     }

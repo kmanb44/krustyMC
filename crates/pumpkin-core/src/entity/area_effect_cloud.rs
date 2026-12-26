@@ -6,6 +6,7 @@ use crate::{
     server::Server,
 };
 use pumpkin_data::effect::StatusEffect;
+use pumpkin_nbt::compound::NbtCompound;
 use pumpkin_util::math::boundingbox::BoundingBox;
 use pumpkin_util::math::vector3::Vector3;
 
@@ -153,7 +154,73 @@ impl AreaEffectCloudEntity {
     }
 }
 
+fn lock<T>(value: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    value
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+const POTION_CONTENTS: &str = "minecraft:potion_contents";
+
 impl EntityBase for AreaEffectCloudEntity {
+    fn write_custom_nbt(&self, nbt: &mut NbtCompound) {
+        nbt.put_float("Radius", *lock(&self.radius));
+        nbt.put_float("RadiusPerTick", *lock(&self.radius_on_tick));
+        nbt.put_float("RadiusOnUse", *lock(&self.radius_on_use));
+        nbt.put_int("Duration", *lock(&self.duration));
+        nbt.put_int("Age", *lock(&self.age));
+        nbt.put_int("WaitTime", *lock(&self.wait_time));
+        nbt.put_int("ReapplicationDelay", *lock(&self.reapplication_delay));
+        nbt.put_int("DurationOnUse", *lock(&self.duration_on_use));
+        let item = lock(&self.item_stack).to_nbt().unwrap_or_default();
+        if let Some(contents) = item
+            .get_compound("components")
+            .and_then(|components| components.get_compound(POTION_CONTENTS))
+        {
+            nbt.put_compound("potion_contents", contents.clone());
+        }
+    }
+
+    fn read_custom_nbt(&self, nbt: &NbtCompound) {
+        if let Some(value) = nbt.get_float("Radius") {
+            *lock(&self.radius) = value;
+        }
+        if let Some(value) = nbt.get_float("RadiusPerTick") {
+            *lock(&self.radius_on_tick) = value;
+        }
+        if let Some(value) = nbt.get_float("RadiusOnUse") {
+            *lock(&self.radius_on_use) = value;
+        }
+        if let Some(value) = nbt.get_int("Duration") {
+            *lock(&self.duration) = value;
+        }
+        if let Some(value) = nbt.get_int("Age") {
+            *lock(&self.age) = value;
+        }
+        if let Some(value) = nbt.get_int("WaitTime") {
+            *lock(&self.wait_time) = value;
+        }
+        if let Some(value) = nbt.get_int("ReapplicationDelay") {
+            *lock(&self.reapplication_delay) = value;
+        }
+        if let Some(value) = nbt.get_int("DurationOnUse") {
+            *lock(&self.duration_on_use) = value;
+        }
+        if let Some(contents) = nbt.get_compound("potion_contents") {
+            let mut components = NbtCompound::new();
+            components.put_compound(POTION_CONTENTS, contents.clone());
+            let mut item = NbtCompound::new();
+            item.put_string("id", "minecraft:lingering_potion".to_string());
+            item.put_int("count", 1);
+            item.put_compound("components", components);
+            if let Some(stack) = ItemStack::read_item_stack(&item) {
+                *lock(&self.effects) =
+                    crate::item::potion::PotionContents::read_potion_effects(&stack);
+                *lock(&self.item_stack) = stack;
+            }
+        }
+    }
+
     fn do_water_splash_effect(&self, _caller: &dyn EntityBase) {}
 
     fn init_data_tracker(&self) {
@@ -354,6 +421,7 @@ impl EntityBase for AreaEffectCloudEntity {
             candidates.push(p as Arc<dyn EntityBase>);
         }
 
+        let mut victims = Vec::new();
         for cand in candidates {
             let cand_clone = cand.clone();
 
@@ -433,20 +501,48 @@ impl EntityBase for AreaEffectCloudEntity {
                 continue;
             }
 
+            victims.push((cand_clone, effs_clone, scale));
+        }
+
+        if !victims.is_empty()
+            && let Some(server) = world.server.upgrade()
+        {
+            let mut event = crate::plugin::api::events::entity::area_effect_cloud_apply::AreaEffectCloudApplyEvent::new(
+                self.entity.entity_id,
+                victims
+                    .iter()
+                    .map(|(victim, _, _)| victim.get_entity().entity_id)
+                    .collect(),
+            );
+            event = server.plugin_manager.fire_blocking(&server, event);
+            if event.cancelled {
+                return;
+            }
+            victims.retain(|(victim, _, _)| {
+                event
+                    .affected_entities
+                    .contains(&victim.get_entity().entity_id)
+            });
+        }
+
+        for (cand_clone, effs_clone, scale) in victims {
+            let ent_id = cand_clone.get_entity().entity_id;
             // Apply scaled effects
             if let Some(living) = cand_clone.get_living_entity() {
                 let owner = self.owner.get(&world);
-                crate::item::potion::PotionContents::apply_effects_to(
-                    living,
-                    effs_clone,
-                    scale,
-                    crate::item::potion::PotionApplicationSource::AreaEffectCloud,
-                    Some(crate::entity::living::EffectSource {
-                        direct: self,
-                        owner: owner.as_deref(),
-                    }),
-                    Some(self),
-                );
+                crate::entity::effect::because("AREA_EFFECT_CLOUD", || {
+                    crate::item::potion::PotionContents::apply_effects_to(
+                        living,
+                        effs_clone,
+                        scale,
+                        crate::item::potion::PotionApplicationSource::AreaEffectCloud,
+                        Some(crate::entity::living::EffectSource {
+                            direct: self,
+                            owner: owner.as_deref(),
+                        }),
+                        Some(self),
+                    )
+                });
             }
 
             // Set reapplication delay for this entity

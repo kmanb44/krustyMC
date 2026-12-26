@@ -19,6 +19,15 @@ pub struct PlayerItemMendEvent {
 
     /// The experience points consumed.
     pub exp_consumed: i32,
+
+    /// The worn item, before it is repaired.
+    pub item: pumpkin_data::item_stack::ItemStack,
+
+    /// Bukkit `EquipmentSlot` name.
+    pub slot: &'static str,
+
+    /// The experience orb.
+    pub orb_id: i32,
 }
 
 impl PlayerEvent for PlayerItemMendEvent {

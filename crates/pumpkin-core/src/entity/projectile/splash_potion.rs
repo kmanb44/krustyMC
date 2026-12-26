@@ -1,11 +1,14 @@
 use crate::entity::projectile::owner::ProjectileOwner;
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, RwLock};
 
 use crate::{
     entity::{Entity, EntityBase, projectile::ThrownItemEntity},
     server::Server,
+    world::World,
 };
 use pumpkin_data::item_stack::ItemStack;
+use pumpkin_data::world::WorldEvent;
 use pumpkin_data::{Block, BlockId};
 use pumpkin_protocol::java::client::play::CWorldEvent;
 use pumpkin_util::math::vector3::Vector3;
@@ -54,6 +57,24 @@ impl SplashPotionEntity {
 }
 
 const SPLASH_RANGE_SQ: f64 = 16.0;
+
+/// The break sound is its own world event, separate from the particles, and a silent potion skips it.
+pub(crate) fn play_break_sound(
+    entity: &Entity,
+    world: &World,
+    has_instant: bool,
+    block_pos: BlockPos,
+) {
+    if entity.silent.load(Ordering::Relaxed) {
+        return;
+    }
+    let sound = if has_instant {
+        WorldEvent::SoundInstantPotionSplash
+    } else {
+        WorldEvent::SoundSpellPotionSplash
+    };
+    world.sync_world_event(sound, block_pos, 0);
+}
 
 fn is_water_potion(stack: &ItemStack) -> bool {
     stack
@@ -193,6 +214,14 @@ pub(crate) fn extinguish_fire_if_water_potion(
 }
 
 impl EntityBase for SplashPotionEntity {
+    fn write_custom_nbt(&self, nbt: &mut pumpkin_nbt::compound::NbtCompound) {
+        super::write_projectile_item(nbt, "Item", &self.item_stack);
+    }
+
+    fn read_custom_nbt(&self, nbt: &pumpkin_nbt::compound::NbtCompound) {
+        super::read_projectile_item(nbt, "Item", &self.item_stack);
+    }
+
     fn hurt_knockback_direction(&self, hurt: &Entity) -> Option<(f64, f64)> {
         super::knockback_away_from(self.get_entity(), hurt)
     }
@@ -309,6 +338,7 @@ impl EntityBase for SplashPotionEntity {
             to_chunk_pos(&Vector2::new(block_pos.0.x, block_pos.0.z)),
             &CWorldEvent::new(event_id, block_pos, color, false),
         );
+        play_break_sound(self.get_entity(), &world, has_instant, block_pos);
 
         let search_box = self.get_entity().bounding_box.load().expand(4.0, 2.0, 4.0);
         rehydrate_axolotls_around(&world, &stack, &search_box);
@@ -358,29 +388,42 @@ impl EntityBase for SplashPotionEntity {
                     block_pos,
                     stack.item.registry_key.to_string(),
                     affected_ids,
+                    affected.iter().map(|(_, scale)| *scale).collect(),
                 );
             event = server.plugin_manager.fire_blocking(&server, event);
             if event.cancelled {
                 return;
             }
-            affected.retain(|(c, _)| event.affected_entities.contains(&c.get_entity().entity_id));
+            affected.retain_mut(|(cand, scale)| {
+                let id = cand.get_entity().entity_id;
+                let index = event
+                    .affected_entities
+                    .iter()
+                    .position(|other| *other == id);
+                if let Some(changed) = index.and_then(|index| event.intensities.get(index)) {
+                    *scale = *changed;
+                }
+                index.is_some()
+            });
         }
 
         let owner = self.thrown.owner.get(&world);
         let effect_source: &dyn crate::entity::EntityBase = owner.as_deref().unwrap_or(self);
         for (cand, scale) in affected {
             if let Some(living) = cand.get_living_entity() {
-                crate::item::potion::PotionContents::apply_effects_to(
-                    living,
-                    effects.clone(),
-                    scale,
-                    crate::item::potion::PotionApplicationSource::Normal,
-                    Some(crate::entity::living::EffectSource {
-                        direct: self,
-                        owner: owner.as_deref(),
-                    }),
-                    Some(effect_source),
-                );
+                crate::entity::effect::because("POTION_SPLASH", || {
+                    crate::item::potion::PotionContents::apply_effects_to(
+                        living,
+                        effects.clone(),
+                        scale,
+                        crate::item::potion::PotionApplicationSource::Normal,
+                        Some(crate::entity::living::EffectSource {
+                            direct: self,
+                            owner: owner.as_deref(),
+                        }),
+                        Some(effect_source),
+                    )
+                });
             }
         }
     }

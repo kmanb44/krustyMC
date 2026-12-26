@@ -210,27 +210,40 @@ impl StrawBedBlock {
         occupied: bool,
         bed_head_pos: BlockPos,
         bed_foot_pos: BlockPos,
-    ) -> Option<TextComponent> {
+    ) -> Option<(&'static str, Option<TextComponent>)> {
         if !world.dimension.bed_rule.can_sleep(world.is_dark_outside()) {
-            return Some(pumpkin_macros::translate_cross!(
-                translation::java::BLOCK_MINECRAFT_BED_NO_SLEEP,
-                translation::bedrock::TILE_BED_NOSLEEP
+            return Some((
+                if world.dimension.bed_rule.can_sleep(true) {
+                    "NOT_POSSIBLE_NOW"
+                } else {
+                    "NOT_POSSIBLE_HERE"
+                },
+                Some(pumpkin_macros::translate_cross!(
+                    translation::java::BLOCK_MINECRAFT_BED_NO_SLEEP,
+                    translation::bedrock::TILE_BED_NOSLEEP
+                )),
             ));
         }
 
         if world.get_block_state(&bed_head_pos.up()).is_solid()
             || world.get_block_state(&bed_foot_pos.up()).is_solid()
         {
-            return Some(pumpkin_macros::translate_cross!(
-                translation::java::BLOCK_MINECRAFT_BED_OBSTRUCTED,
-                translation::bedrock::TILE_BED_OBSTRUCTED
+            return Some((
+                "OBSTRUCTED",
+                Some(pumpkin_macros::translate_cross!(
+                    translation::java::BLOCK_MINECRAFT_BED_OBSTRUCTED,
+                    translation::bedrock::TILE_BED_OBSTRUCTED
+                )),
             ));
         }
 
         if occupied {
-            return Some(pumpkin_macros::translate_cross!(
-                translation::java::BLOCK_MINECRAFT_BED_OCCUPIED,
-                translation::bedrock::TILE_BED_OCCUPIED
+            return Some((
+                "OTHER_PROBLEM",
+                Some(pumpkin_macros::translate_cross!(
+                    translation::java::BLOCK_MINECRAFT_BED_OCCUPIED,
+                    translation::bedrock::TILE_BED_OCCUPIED
+                )),
             ));
         }
 
@@ -241,9 +254,12 @@ impl StrawBedBlock {
                 .position()
                 .is_within_bounds(bed_foot_pos.to_f64(), 3.0, 3.0, 3.0)
         {
-            return Some(pumpkin_macros::translate_cross!(
-                translation::java::BLOCK_MINECRAFT_BED_TOO_FAR_AWAY,
-                translation::bedrock::TILE_BED_TOOFAR
+            return Some((
+                "TOO_FAR_AWAY",
+                Some(pumpkin_macros::translate_cross!(
+                    translation::java::BLOCK_MINECRAFT_BED_TOO_FAR_AWAY,
+                    translation::bedrock::TILE_BED_TOOFAR
+                )),
             ));
         }
 
@@ -255,9 +271,12 @@ impl StrawBedBlock {
             if pos.is_within_bounds(bed_head_pos.to_f64(), 8.0, 5.0, 8.0)
                 || pos.is_within_bounds(bed_foot_pos.to_f64(), 8.0, 5.0, 8.0)
             {
-                return Some(pumpkin_macros::translate_cross!(
-                    translation::java::BLOCK_MINECRAFT_BED_NOT_SAFE,
-                    translation::bedrock::TILE_BED_NOTSAFE
+                return Some((
+                    "NOT_SAFE",
+                    Some(pumpkin_macros::translate_cross!(
+                        translation::java::BLOCK_MINECRAFT_BED_NOT_SAFE,
+                        translation::bedrock::TILE_BED_NOTSAFE
+                    )),
                 ));
             }
         }
@@ -283,27 +302,19 @@ impl StrawBedBlock {
             (position.offset(bed_props.facing.to_offset()), *position)
         };
 
-        if let Some(message) = Self::sleep_refusal(
+        let problem = Self::sleep_refusal(
             world,
             player,
             bed_props.occupied,
             bed_head_pos,
             bed_foot_pos,
+        );
+        // shortcut: a plugin can't make a straw bed explode, add it when one asks for it.
+        if !matches!(
+            crate::block::blocks::bed::BedBlock::ask(world, player, bed_head_pos, problem),
+            crate::block::blocks::bed::BedAnswer::Sleep
         ) {
-            player.send_system_message_raw(&message, true);
             return BlockActionResult::SuccessServer;
-        }
-
-        if let Some(server) = world.server.upgrade() {
-            let mut event =
-                crate::plugin::api::events::player::player_bed::PlayerBedEnterEvent::new(
-                    player.clone(),
-                    bed_head_pos,
-                );
-            event = server.plugin_manager.fire_blocking(&server, event);
-            if event.cancelled {
-                return BlockActionResult::SuccessServer;
-            }
         }
 
         player.sleep(bed_head_pos);

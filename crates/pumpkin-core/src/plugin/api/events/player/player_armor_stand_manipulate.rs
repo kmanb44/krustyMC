@@ -16,6 +16,9 @@ pub struct PlayerArmorStandManipulateEvent {
 
     /// The armor stand slot.
     pub slot: u8,
+
+    /// The hand the player used.
+    pub hand: pumpkin_util::Hand,
 }
 
 impl PlayerEvent for PlayerArmorStandManipulateEvent {

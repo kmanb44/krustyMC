@@ -261,7 +261,7 @@ impl SnifferEntity {
         }
 
         if let Some(explored) = state.get(types::SNIFFER_EXPLORED_POSITIONS)
-            && let Some(dimension) = Dimension::from_name(world.dimension.minecraft_name)
+            && let Some(dimension) = crate::world::dimension_by_name(world.dimension.minecraft_name)
         {
             let global_pos = GlobalPos::new(dimension, pos);
             if explored.contains(&global_pos) {
@@ -313,7 +313,7 @@ impl SnifferEntity {
             drop_from_gift_loot_table(self, SNIFFER_DIGGING_LOOT_TABLE, |item_stack| {
                 let item_entity = Entity::new(world.clone(), head_pos, &EntityType::ITEM);
                 let item_arc = Arc::new(ItemEntity::new(item_entity, item_stack));
-                world.spawn_entity_non_save(item_arc as Arc<dyn EntityBase>);
+                world.spawn_entity(item_arc as Arc<dyn EntityBase>);
             });
 
             self.play_entity_sound(Sound::EntitySnifferDropSeed, 1.0, 1.0);
@@ -376,7 +376,7 @@ impl Animal for SnifferEntity {
         let item_stack = ItemStack::new(1, &Item::SNIFFER_EGG);
         let egg_entity = Entity::new(world.clone(), pos, &EntityType::ITEM);
         let egg_arc = Arc::new(ItemEntity::new(egg_entity, item_stack));
-        world.spawn_entity_non_save(egg_arc as Arc<dyn EntityBase>);
+        world.spawn_entity(egg_arc as Arc<dyn EntityBase>);
 
         let mut rng = self.get_random();
         let pitch = 0.2f32.mul_add(rng.random::<f32>() - rng.random::<f32>(), 0.5);

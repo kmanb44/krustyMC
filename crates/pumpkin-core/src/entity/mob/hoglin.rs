@@ -162,7 +162,7 @@ impl HoglinEntity {
             mob.spawn_as_baby();
         }
 
-        world.spawn_entity(zoglin);
+        world.spawn_creature(zoglin, crate::plugin::api::events::entity::creature_spawn::CreatureSpawnReason::PiglinZombified, None);
         entity.remove();
     }
 }

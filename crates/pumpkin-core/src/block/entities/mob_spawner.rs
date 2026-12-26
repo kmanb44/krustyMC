@@ -225,7 +225,9 @@ pub(crate) fn tick_spawner<F: FnOnce()>(
             position,
         );
         if let Some(server) = world.server.upgrade() {
-            event = server.plugin_manager.fire_blocking(&server, event);
+            event = world.while_spawning(&entity, || {
+                server.plugin_manager.fire_blocking(&server, event)
+            });
         }
         if event.cancelled {
             cancelled_any = true;
@@ -239,7 +241,11 @@ pub(crate) fn tick_spawner<F: FnOnce()>(
             crate::entity::mob::spawn::EntitySpawnReason::Spawner,
             None,
         );
-        world.spawn_entity(entity);
+        world.spawn_creature(
+            entity,
+            crate::plugin::api::events::entity::creature_spawn::CreatureSpawnReason::Spawner,
+            None,
+        );
         world.sync_world_event(WorldEvent::ParticlesMobblockSpawn, position, 0);
         spawned_any = true;
     }

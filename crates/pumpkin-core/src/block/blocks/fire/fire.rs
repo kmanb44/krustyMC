@@ -161,7 +161,7 @@ impl FireBlock {
 
             // The TNT was already replaced above, so `prime` would find no TNT here.
             if old_block == &Block::TNT {
-                TNTBlock::spawn_primed(world, pos, None);
+                TNTBlock::spawn_primed(world, pos, "FIRE", None);
             }
         }
     }
@@ -169,6 +169,7 @@ impl FireBlock {
 
 impl BlockBehaviour for FireBlock {
     fn placed(&self, args: PlacedArgs<'_>) {
+        let igniter = crate::world::portal::LAST_IGNITER.take();
         if args.old_state_id == args.state_id {
             // Already a fire
             return;
@@ -180,7 +181,7 @@ impl BlockBehaviour for FireBlock {
             && let Some(portal) =
                 NetherPortal::get_new_portal(args.world, args.position, HorizontalAxis::X)
         {
-            portal.create(args.world);
+            portal.create(args.world, igniter);
             return;
         }
 
@@ -430,6 +431,9 @@ impl BlockBehaviour for FireBlock {
                                 new_fire_props.age = spread_age;
                                 let new_state_id = new_fire_props.to_state_id(&Block::FIRE);
 
+                                if !world.may_ignite(offset_pos, "SPREAD", None, Some(*pos)) {
+                                    continue;
+                                }
                                 if let Some(server) = world.server.upgrade() {
                                     let mut event = crate::plugin::api::events::block::block_spread::BlockSpreadEvent::new(
                                         *pos,

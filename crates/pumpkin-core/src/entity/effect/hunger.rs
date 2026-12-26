@@ -14,7 +14,7 @@ impl MobEffect for HungerMobEffect {
             && let Some(player) = entity.get_player()
         {
             let exhaustion = 0.005 * (f32::from(amplifier) + 1.0);
-            player.add_exhaustion(exhaustion);
+            player.add_exhaustion(exhaustion, "HUNGER_EFFECT");
         }
         true
     }

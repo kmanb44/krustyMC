@@ -288,11 +288,14 @@ impl AbstractMinecart {
     fn unpack_container_loot(&self, container: &Arc<MinecartInventory>) {
         if container.has_loot_table() {
             let world = self.vehicle.entity.world.load();
-            container.unpack_loot(&crate::world::loot::LootContextParameters {
-                world: Some(&world),
-                position: Some(self.vehicle.entity.pos.load()),
-                ..Default::default()
-            });
+            container.unpack_loot(
+                &crate::world::loot::LootContextParameters {
+                    world: Some(&world),
+                    position: Some(self.vehicle.entity.pos.load()),
+                    ..Default::default()
+                },
+                self.vehicle.entity.entity_id,
+            );
         }
     }
 
@@ -672,6 +675,9 @@ impl EntityBase for AbstractMinecart {
             return;
         }
 
+        if !this.may_collide(other_entity) {
+            return;
+        }
         let this_motion = Motion::of(this);
         let other_motion = Motion::of(other_entity);
         let Some(push) = velocity_transfer::minecart_push(&this_motion, &other_motion) else {
@@ -728,9 +734,9 @@ impl EntityBase for AbstractMinecart {
             return true;
         }
         // Plugins cancel the hit before a TNT cart can prime or explode.
-        if !self.vehicle.damage_event_allows(amount, source) {
+        let Some(amount) = self.vehicle.damage_after_event(amount, source) else {
             return false;
-        }
+        };
         // Vanilla `MinecartTNT.hurtServer`: a burning arrow sets the cart off even before the
         // invulnerability check. Only arrows do (MC-119000), whatever `mobGriefing` says
         // (MC-312790), and the arrow's speed powers the blast (MC-312963).

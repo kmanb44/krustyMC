@@ -19,6 +19,16 @@ impl crate::block::BlockBehaviour for PumpkinBlock {
         if args.item_stack.item != &Item::SHEARS {
             return BlockActionResult::PassToDefaultBlockAction;
         }
+        if crate::plugin::api::events::small::Small::ShearBlock.is_refused(args.world, |event| {
+            event.entity = Some(args.player.entity_id());
+            event.block_pos = *args.position;
+            event.item = args.item_stack.clone();
+            event.second_item = ItemStack::new(4, &Item::PUMPKIN_SEEDS);
+            event.flag =
+                args.equipment_slot == &pumpkin_data::data_component_impl::EquipmentSlot::OFF_HAND;
+        }) {
+            return BlockActionResult::PassToDefaultBlockAction;
+        }
         let mut props = WallTorchLikeProperties::default(&Block::CARVED_PUMPKIN);
         props.facing = args.hit.face.to_horizontal_facing().unwrap_or_else(|| {
             args.player

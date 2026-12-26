@@ -201,6 +201,20 @@ impl CrossbowItem {
         if drawn.is_empty() {
             return false;
         }
+        let mut uses_arrow = !is_creative;
+        if let Some(event) =
+            crate::plugin::api::events::small::Small::LoadCrossbow.ask(&player.world(), |event| {
+                event.entity = Some(player.entity_id());
+                event.item = stack.clone();
+                event.value = i32::from(hand == Hand::Left);
+                event.flag = true;
+            })
+        {
+            if event.cancelled {
+                return false;
+            }
+            uses_arrow &= event.flag;
+        }
 
         let charged_nbts: Vec<_> = drawn.iter().filter_map(ItemStack::to_nbt).collect();
 
@@ -216,7 +230,7 @@ impl CrossbowItem {
         player.inventory().set_stack_in_hand(hand, stack.clone());
 
         if let Some(slot) = arrow_slot
-            && !is_creative
+            && uses_arrow
         {
             player.consume_arrow(slot);
         }

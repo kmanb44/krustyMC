@@ -94,7 +94,11 @@ impl CommandExecutor for SummonExecutor {
             );
         }
         for entity in entities {
-            world.spawn_entity(entity);
+            world.spawn_creature(
+                entity,
+                crate::plugin::api::events::entity::creature_spawn::CreatureSpawnReason::Command,
+                None,
+            );
         }
 
         context.source.send_feedback(

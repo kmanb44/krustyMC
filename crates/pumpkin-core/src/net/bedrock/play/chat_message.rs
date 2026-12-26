@@ -16,7 +16,7 @@ impl BedrockClient {
 
         send_cancellable! {{
             server;
-            PlayerChatEvent::new(player.clone(), packet.message.into_owned(), vec![], None);
+            PlayerChatEvent::new(player.clone(), packet.message.into_owned(), server.get_all_players(), None);
 
             'after: {
                 info!("<chat> {}: {}", gameprofile.name, event.message);
@@ -28,13 +28,12 @@ impl BedrockClient {
                     None => event.message.clone(),
                 };
 
-                let decorated_message = TextComponent::chat_decorated(
-                    &config.chat.format,
-                    &gameprofile.name,
-                    &message,
-                );
+                let rendered = event.rendered;
+                let message = rendered.clone().map_or(message, TextComponent::get_text);
+                let decorated_message = rendered.unwrap_or_else(|| {
+                    TextComponent::chat_decorated(&config.chat.format, &gameprofile.name, &message)
+                });
 
-                let entity = &player.get_entity();
                 if server.basic_config.allow_chat_reports {
                     //TODO Alex help, what is this?
                     //world.broadcast_secure_player_chat(player, &message, decorated_message).await;
@@ -51,7 +50,9 @@ impl BedrockClient {
                         packet.filtered_message.map(std::borrow::Cow::into_owned),
                     );
 
-                    entity.world.load().broadcast_editioned(&je_packet, &be_packet);
+                    for recipient in &event.recipients {
+                        recipient.try_enqueue_packet_editioned(&je_packet, &be_packet);
+                    }
                 }
             }
         }}

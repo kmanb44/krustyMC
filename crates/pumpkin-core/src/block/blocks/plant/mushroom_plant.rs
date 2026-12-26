@@ -11,7 +11,7 @@ use crate::block::{
     BlockBehaviour, BlockMetadata, BonemealArgs, CanPlaceAtArgs, GetStateForNeighborUpdateArgs,
     RandomTickArgs, blocks::plant::PlantBlockBase, can_support_center,
 };
-use crate::plugin::api::events::world::structure_grow::{StructureGrowEvent, TreeType};
+use crate::plugin::api::events::world::structure_grow::TreeType;
 use crate::world::World;
 
 pub struct MushroomPlantBlock;
@@ -57,14 +57,10 @@ impl MushroomPlantBlock {
             TreeType::Custom
         };
 
-        let mut event = StructureGrowEvent::new(*pos, species, true);
-        if let Some(server) = world.server.upgrade() {
-            event = server.plugin_manager.fire_blocking(&server, event);
-        }
-        if event.cancelled {
-            return false;
-        }
+        world.grow_structure(pos, species, || Self::grow_huge(world, pos, block))
+    }
 
+    fn grow_huge(world: &Arc<World>, pos: &BlockPos, block: &Block) -> bool {
         let tree_height = mushroom_tree_height(&mut rand::rng());
 
         let min_y = world.get_bottom_y();
@@ -275,7 +271,12 @@ impl BlockBehaviour for MushroomPlantBlock {
         }
 
         if world.is_loaded(&offset) && Self::can_spread_to(world, &offset) {
-            world.set_block_state(&offset, state_id, BlockFlags::NOTIFY_LISTENERS);
+            world.grow_block(
+                Some(args.position),
+                &offset,
+                state_id,
+                BlockFlags::NOTIFY_LISTENERS,
+            );
         }
     }
 

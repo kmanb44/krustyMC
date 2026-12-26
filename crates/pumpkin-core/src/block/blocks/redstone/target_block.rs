@@ -1,6 +1,7 @@
 use pumpkin_data::Block;
 use pumpkin_data::block_properties::TargetProperties;
 use pumpkin_macros::pumpkin_block;
+use pumpkin_util::math::position::BlockPos;
 use pumpkin_util::math::vector3::Vector3;
 use pumpkin_world::tick::TickPriority;
 use pumpkin_world::world::BlockFlags;
@@ -10,6 +11,20 @@ use crate::block::{
     OnScheduledTickArgs, PlacedArgs,
 };
 use crate::entity::projectile::abstract_arrow::is_abstract_arrow;
+
+/// The side that was hit, as Bukkit names it.
+fn hit_face(hit: &Vector3<f64>, position: &BlockPos) -> &'static str {
+    let from = hit.sub(&position.to_centered_f64());
+    if from.x.abs() >= from.y.abs() && from.x.abs() >= from.z.abs() {
+        if from.x > 0.0 { "EAST" } else { "WEST" }
+    } else if from.y.abs() >= from.z.abs() {
+        if from.y > 0.0 { "UP" } else { "DOWN" }
+    } else if from.z > 0.0 {
+        "SOUTH"
+    } else {
+        "NORTH"
+    }
+}
 
 fn get_redstone_strength(hit_pos: &Vector3<f64>) -> u8 {
     let dist_x = ((hit_pos.x - hit_pos.x.floor()) - 0.5).abs();
@@ -60,7 +75,20 @@ impl BlockBehaviour for TargetBlock {
             .world
             .is_block_tick_scheduled(args.position, args.block)
         {
-            let power = get_redstone_strength(args.hit_pos);
+            let mut power = get_redstone_strength(args.hit_pos);
+            if let Some(event) =
+                crate::plugin::api::events::small::Small::TargetHit.ask(args.world, |event| {
+                    event.entity = Some(args.projectile.get_entity().entity_id);
+                    event.block_pos = *args.position;
+                    event.text = hit_face(args.hit_pos, args.position).to_string();
+                    event.value = i32::from(power);
+                })
+            {
+                if event.cancelled {
+                    return;
+                }
+                power = event.value.clamp(0, 15) as _;
+            }
             let mut props = TargetProperties::from_state_id(args.state.id);
             props.r#power = power;
             args.world.set_block_state(

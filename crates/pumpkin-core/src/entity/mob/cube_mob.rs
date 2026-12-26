@@ -227,6 +227,12 @@ impl Goal for CubeMobFloatGoal {
             return false;
         };
         cube.get_entity().is_in_liquid()
+            && !crate::plugin::api::events::small::Small::SlimeSwim.is_refused(
+                &cube.get_entity().world.load(),
+                |event| {
+                    event.entity = Some(cube.get_entity().entity_id);
+                },
+            )
     }
 
     fn tick(&mut self, _mob: &dyn Mob) {
@@ -288,7 +294,19 @@ impl Goal for CubeMobRandomDirectionGoal {
         self.next_randomize_time -= 1;
         if self.next_randomize_time <= 0 {
             self.next_randomize_time = rand::random_range(40..100);
-            self.chosen_degrees = rand::random_range(0.0..360.0);
+            let degrees = rand::random_range(0.0..360.0);
+            let asked = crate::plugin::api::events::small::Small::SlimeTurn.ask(
+                &cube.get_entity().world.load(),
+                |event| {
+                    event.entity = Some(cube.get_entity().entity_id);
+                    event.number = f64::from(degrees);
+                },
+            );
+            match asked {
+                Some(event) if event.cancelled => return,
+                Some(event) => self.chosen_degrees = event.number as f32,
+                None => self.chosen_degrees = degrees,
+            }
         }
         let data = cube.cube_data();
         data.target_yaw.store(self.chosen_degrees);
@@ -317,6 +335,12 @@ impl Goal for CubeMobKeepOnJumpingGoal {
             return false;
         };
         !cube.get_entity().has_vehicle()
+            && !crate::plugin::api::events::small::Small::SlimeWander.is_refused(
+                &cube.get_entity().world.load(),
+                |event| {
+                    event.entity = Some(cube.get_entity().entity_id);
+                },
+            )
     }
 
     fn tick(&mut self, _mob: &dyn Mob) {

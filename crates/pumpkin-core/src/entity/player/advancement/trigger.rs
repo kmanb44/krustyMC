@@ -167,6 +167,17 @@ pub enum AdvancementTrigger {
     Tick,
 }
 
+/// Conditions the generated advancement data drops, which granted these on the first trigger of their type.
+/// shortcut: hand-copied from the datapack, remove once the generated data carries them.
+fn dropped_conditions_met(id: &str, y: f64) -> bool {
+    match id {
+        "minecraft:adventure/trade_at_world_height" => y >= 319.0,
+        // Need the victims of one shot, which the trigger doesn't carry.
+        "minecraft:adventure/two_birds_one_arrow" | "minecraft:adventure/arbalistic" => false,
+        _ => true,
+    }
+}
+
 impl Player {
     /// Evaluates any active criteria listeners for the given trigger type against the provided predicate.
     pub fn trigger_criterion_event(
@@ -189,7 +200,12 @@ impl Player {
 
             let mut matched = Vec::new();
             for listener in listeners {
-                if predicate_matcher(&listener.conditions) {
+                if predicate_matcher(&listener.conditions)
+                    && dropped_conditions_met(
+                        &listener.advancement.id.to_string(),
+                        self.position().y,
+                    )
+                {
                     matched.push((listener.advancement, listener.criterion));
                 }
             }
@@ -205,14 +221,15 @@ impl Player {
             let mut awards = Vec::with_capacity(matched.len());
             for (advancement, criterion) in matched {
                 let award = adv.award(advancement, criterion);
-                if award.completed {
-                    awards.push((player.clone(), advancement, award));
+                if award.awarded {
+                    awards.push((player.clone(), advancement, criterion, award));
                 }
             }
             awards
         };
 
-        for (player, advancement, award) in to_finish {
+        for (player, advancement, criterion, award) in to_finish {
+            let award = PlayerAdvancement::approve_award(&player, advancement, criterion, award);
             PlayerAdvancement::finish_award(&player, advancement, award);
         }
     }
@@ -1013,5 +1030,18 @@ impl Player {
                 self.trigger_criterion_event("minecraft:tick", |_cond| true);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dropped_conditions() {
+        let height = "minecraft:adventure/trade_at_world_height";
+        assert!(!dropped_conditions_met(height, 64.0));
+        assert!(dropped_conditions_met(height, 319.0));
+        assert!(dropped_conditions_met("minecraft:adventure/trade", 64.0));
     }
 }

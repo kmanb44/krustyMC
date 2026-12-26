@@ -56,7 +56,11 @@ impl SummonEntityEffect {
             bolt.set_cause(Some(player));
         }
 
-        world.spawn_entity(spawned.clone());
+        world.spawn_creature(
+            spawned.clone(),
+            crate::plugin::api::events::entity::creature_spawn::CreatureSpawnReason::Enchantment,
+            None,
+        );
         Some(spawned)
     }
 }

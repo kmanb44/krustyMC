@@ -7,7 +7,7 @@ use crate::{
 use pumpkin_data::fluid::Fluid;
 use pumpkin_data::{Block, BlockDirection, BlockStateId};
 use pumpkin_util::math::position::BlockPos;
-use pumpkin_world::{tick::TickPriority, world::BlockFlags};
+use pumpkin_world::tick::TickPriority;
 use std::sync::Arc;
 
 pub struct FlowingWater;
@@ -27,22 +27,7 @@ impl FlowingWater {
             if world.get_block(&block_pos.offset(dir.to_offset())) != &Block::BLUE_ICE {
                 continue;
             }
-            if let Some(server) = world.server.upgrade() {
-                let event = crate::plugin::api::events::block::block_form::BlockFormEvent::new(
-                    world.clone(),
-                    *block_pos,
-                    &Block::BRITTLE_ICE,
-                );
-                let event = server.plugin_manager.fire_blocking(&server, event);
-                if event.cancelled {
-                    return false;
-                }
-            }
-            world.set_block_state(
-                block_pos,
-                Block::BRITTLE_ICE.default_state.id,
-                BlockFlags::NOTIFY_ALL,
-            );
+            world.form_block(block_pos, Block::BRITTLE_ICE.default_state.id);
             return false;
         }
         true

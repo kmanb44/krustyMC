@@ -12,6 +12,49 @@ pub mod weaving;
 pub mod wind_charged;
 pub mod wither;
 
+#[derive(Clone, Copy)]
+pub(crate) struct Why {
+    /// Bukkit `EntityPotionEffectEvent.Cause` name.
+    pub cause: &'static str,
+    pub source_id: Option<i32>,
+    pub clearing: bool,
+}
+
+thread_local! {
+    static WHY: std::cell::Cell<Why> = const {
+        std::cell::Cell::new(Why {
+            cause: "UNKNOWN",
+            source_id: None,
+            clearing: false,
+        })
+    };
+}
+
+/// Runs `act`; effects that come or go in it do so because of `cause`.
+pub fn because<R>(cause: &'static str, act: impl FnOnce() -> R) -> R {
+    let before = WHY.get();
+    WHY.set(Why { cause, ..before });
+    let result = act();
+    WHY.set(before);
+    result
+}
+
+/// Runs `act`, which takes all effects away.
+pub fn clearing<R>(act: impl FnOnce() -> R) -> R {
+    let before = WHY.get();
+    WHY.set(Why {
+        clearing: true,
+        ..before
+    });
+    let result = act();
+    WHY.set(before);
+    result
+}
+
+pub(crate) fn why() -> Why {
+    WHY.get()
+}
+
 use pumpkin_data::damage::DamageType;
 use pumpkin_data::effect::StatusEffect;
 use pumpkin_data::potion::Effect;
@@ -141,6 +184,14 @@ pub fn add_effect_to_players_around(
                     current.amplifier < effect.amplifier
                         || crate::entity::living::ends_within(current.duration, display_limit - 1)
                 })
+                // An elder guardian appears to them.
+                && source
+                    .map(EntityBase::get_entity)
+                    .filter(|source| source.entity_type == &pumpkin_data::entity::EntityType::ELDER_GUARDIAN)
+                    .is_none_or(|source| !crate::plugin::api::events::small::Small::ElderGuardian.is_refused(&source.world.load(), |event| {
+                    event.entity = Some(source.entity_id);
+                    event.other = Some(player.entity_id());
+                }))
         })
         .collect();
     for player in &players {

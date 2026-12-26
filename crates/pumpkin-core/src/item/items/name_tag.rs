@@ -29,7 +29,25 @@ impl ItemBehaviour for NameTagItem {
             && living.entity.is_alive()
             && let Some(name) = item.get_data_component::<CustomNameImpl>()
         {
-            entity.set_custom_name(name.name.clone());
+            // shortcut: whether a plugin wants the mob to stay for good is not asked, it always does.
+            let mut text = name.name.clone();
+            let world = raw_entity.world.load();
+            if let Some(server) = world.server.upgrade()
+                && let Some(player) = world.get_player_by_uuid(player.gameprofile.id)
+            {
+                let mut event = crate::plugin::player::player_name_entity::PlayerNameEntityEvent {
+                    player,
+                    entity_id: raw_entity.entity_id,
+                    name: text,
+                    cancelled: false,
+                };
+                event = server.plugin_manager.fire_blocking(&server, event);
+                if event.cancelled {
+                    return false;
+                }
+                text = event.name;
+            }
+            entity.set_custom_name(text);
             if let Some(mob) = entity.get_mob() {
                 mob.get_mob_entity()
                     .persistence_required

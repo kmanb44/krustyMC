@@ -8,17 +8,14 @@ impl BedrockClient {
         // Holding use can repeat rejected transactions. Limit prediction corrections
         // to every 20 ticks, without indefinitely trusting a previously sent snapshot.
         const CORRECTION_INTERVAL_TICKS: i32 = 20;
+        if player.living_entity.is_using_item() {
+            return;
+        }
         let tick = player.tick_counter.load(Ordering::Relaxed);
         let recently_corrected = self.last_food_rejection_tick.load().is_some_and(|last| {
             tick >= last && tick.saturating_sub(last) < CORRECTION_INTERVAL_TICKS
         });
-        let has_active_use = player
-            .living_entity
-            .item_in_use
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .is_some();
-        if recently_corrected && !has_active_use {
+        if recently_corrected {
             return;
         }
         if player.has_client_loaded() {
@@ -85,7 +82,10 @@ impl BedrockClient {
             drop(player_screen_handler);
         }
 
-        for action in &packet.actions {
+        // Item descriptors in legacy actions are client claims; survival inventory changes go
+        // through the validated `ItemStackRequest` path.
+        let trust_client_items = player.gamemode.load() == GameMode::Creative;
+        for action in packet.actions.iter().filter(|_| trust_client_items) {
             use pumpkin_protocol::bedrock::server::inventory_transaction::InventoryActionSource;
             let source_type = InventoryActionSource::from(action.source_type);
             if source_type == InventoryActionSource::World {
@@ -317,7 +317,8 @@ impl BedrockClient {
                         HandSlot::Offhand => Hand::Left,
                     };
                     let mut held = player.inventory().get_stack_in_hand(hand);
-                    if !client_stack.is_empty()
+                    if trust_client_items
+                        && !client_stack.is_empty()
                         && (held.is_empty() || held.item.id != client_stack.item.id)
                     {
                         held = client_stack;
@@ -355,22 +356,7 @@ impl BedrockClient {
                         }
 
                         if !cooldown_active {
-                            // Bedrock can repeat click-air while using an item. Do not
-                            // restart its server-side use timer on these timed inputs.
-                            let already_using =
-                                player.living_entity.item_use_time.load(Ordering::Relaxed) > 0
-                                    && player
-                                        .living_entity
-                                        .item_in_use
-                                        .lock()
-                                        .unwrap_or_else(std::sync::PoisonError::into_inner)
-                                        .as_ref()
-                                        .is_some_and(|item| {
-                                            item.are_items_and_components_equal(&held)
-                                        });
-                            if !already_using
-                                && held.get_data_component::<ConsumableImpl>().is_some()
-                            {
+                            if held.get_data_component::<ConsumableImpl>().is_some() {
                                 if held
                                     .get_data_component::<FoodImpl>()
                                     .is_none_or(|food| player.can_eat(food.can_always_eat))
@@ -468,6 +454,7 @@ impl BedrockClient {
                     action,
                     None,
                     player.get_entity().is_sneaking(),
+                    pumpkin_util::Hand::Right,
                 );
                 event = server.plugin_manager.fire_blocking(&server, event);
                 if event.cancelled || event.target.get_entity().is_removed() {

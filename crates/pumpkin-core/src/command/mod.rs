@@ -344,7 +344,7 @@ impl CommandSender {
                     spawn_point,
                     Vector2::new(0.0, 0.0),
                     "Server".to_owned(),
-                    TextComponent::text("Server"),
+                    TextComponent::pumpkin("server.name", []),
                     server.clone(),
                 )
             }

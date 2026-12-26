@@ -106,10 +106,14 @@ impl ItemBehaviour for FireworkRocketItem {
                 player.get_entity(),
                 held.copy_with_count(1),
             );
-            world.spawn_entity(Arc::new(entity));
+            let Some(consume) = super::launch(player, &held, Arc::new(entity)) else {
+                return;
+            };
 
             let item_id = held.item.id;
-            held.decrement_unless_creative(player.gamemode.load(), 1);
+            if consume {
+                held.decrement_unless_creative(player.gamemode.load(), 1);
+            }
             match hand {
                 pumpkin_util::Hand::Right => player.inventory().set_held_item(held),
                 pumpkin_util::Hand::Left => player

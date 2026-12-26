@@ -376,6 +376,15 @@ impl PlayerInventory {
         -1
     }
 
+    /// The hotbar slot that picking the item in `source` (-1 for a new one) puts in hand.
+    pub fn pick_target(&self, source: i16) -> i32 {
+        if (0..9).contains(&source) {
+            i32::from(source)
+        } else {
+            self.get_swappable_hotbar_slot() as i32
+        }
+    }
+
     /// Finds an empty hotbar slot to swap an item to.
     ///
     /// First looks for empty slots, then slots without enchantments.

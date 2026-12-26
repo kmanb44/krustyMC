@@ -21,6 +21,31 @@ use crate::{
 
 use crate::net::ClientPlatform;
 
+/// What Bukkit's damage event says about a player's hit.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Hit {
+    Plain,
+    Critical,
+    Sweep,
+}
+
+thread_local! {
+    static HIT: std::cell::Cell<Hit> = const { std::cell::Cell::new(Hit::Plain) };
+}
+
+/// Runs `act`; the next damage in it is this kind of hit.
+pub(crate) fn hitting<R>(hit: Hit, act: impl FnOnce() -> R) -> R {
+    let outer = HIT.replace(hit);
+    let result = act();
+    HIT.set(outer);
+    result
+}
+
+/// The kind of the current hit, for one damage only: what it sets off is not a hit of the player.
+pub(crate) fn take_hit() -> Hit {
+    HIT.replace(Hit::Plain)
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AttackType {
     Knockback,
@@ -821,5 +846,20 @@ mod tests {
         // Stacked armour modifiers can push resistance above 1.0; the result is
         // negative and callers guard on `strength > 0.0`.
         assert!(knockback_after_resistance(0.4, 1.2) < 0.0);
+    }
+}
+
+#[cfg(test)]
+mod hit_tests {
+    use super::*;
+
+    #[test]
+    fn only_the_first_damage_is_the_hit() {
+        hitting(Hit::Critical, || {
+            assert!(take_hit() == Hit::Critical);
+            assert!(take_hit() == Hit::Plain);
+        });
+        hitting(Hit::Sweep, || {});
+        assert!(take_hit() == Hit::Plain);
     }
 }

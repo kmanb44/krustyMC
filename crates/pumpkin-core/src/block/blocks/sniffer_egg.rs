@@ -50,7 +50,8 @@ impl BlockBehaviour for SnifferEggBlock {
 
         if props.hatch < 2 {
             props.hatch += 1;
-            args.world.set_block_state(
+            args.world.grow_block(
+                None,
                 args.position,
                 props.to_state_id(args.block),
                 BlockFlags::NOTIFY_LISTENERS,
@@ -85,7 +86,11 @@ impl BlockBehaviour for SnifferEggBlock {
             if let Some(mob) = sniffer.get_mob() {
                 mob.spawn_as_baby();
             }
-            args.world.spawn_entity(sniffer);
+            args.world.spawn_creature(
+                sniffer,
+                crate::plugin::api::events::entity::creature_spawn::CreatureSpawnReason::Egg,
+                None,
+            );
         }
     }
 

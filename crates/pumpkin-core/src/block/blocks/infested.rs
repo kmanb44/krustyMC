@@ -84,6 +84,6 @@ impl BlockBehaviour for InfestedBlock {
         );
         let entity = Entity::new(args.world.clone(), pos, &EntityType::SILVERFISH);
 
-        args.world.spawn_entity(Arc::new(entity));
+        args.world.spawn_creature(Arc::new(entity), crate::plugin::api::events::entity::creature_spawn::CreatureSpawnReason::SilverfishBlock, None);
     }
 }

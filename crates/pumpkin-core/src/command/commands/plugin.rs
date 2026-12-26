@@ -23,9 +23,12 @@ impl CommandExecutor for ListExecutor {
         let plugins = server_arc.plugin_manager.active_plugins();
         let loaded_plugins = server_arc.plugin_manager.loaded_plugins();
 
-        let mut message = TextComponent::text(format!("Plugins ({}):", loaded_plugins.len()))
-            .color_named(NamedColor::Gold)
-            .add_child(TextComponent::text("\n"));
+        let mut message = TextComponent::pumpkin(
+            "commands.plugins.list",
+            [TextComponent::text(loaded_plugins.len().to_string())],
+        )
+        .color_named(NamedColor::Gold)
+        .add_child(TextComponent::text("\n"));
 
         for (i, plugin) in plugins.iter().enumerate() {
             let metadata = plugin;
@@ -38,19 +41,25 @@ impl CommandExecutor for ListExecutor {
             } else {
                 format!("- {} (v{version})\n", metadata.name)
             };
-            let hover_text = format!(
-                "Version: {}\nAuthors: {}\nDescription: {}",
-                metadata.version,
-                metadata.authors.join(", "),
-                metadata.description
+            let hover_text = TextComponent::pumpkin(
+                "commands.plugins.details",
+                [
+                    TextComponent::text(metadata.version.clone()),
+                    TextComponent::text(metadata.authors.join(", ")),
+                    TextComponent::text(metadata.description.clone()),
+                ],
             );
             let mut plugin_component = TextComponent::text(line)
                 .color_named(NamedColor::Green)
-                .hover_event(HoverEvent::show_text(TextComponent::text(hover_text)));
+                .hover_event(HoverEvent::show_text(hover_text));
 
             if !metadata.permissions.is_empty() {
                 plugin_component = plugin_component.add_child(
-                    TextComponent::text(format!(" (Permissions: {:?})", metadata.permissions))
+                    TextComponent::text(" ")
+                        .add_child(TextComponent::pumpkin(
+                            "commands.plugins.permissions",
+                            [TextComponent::text(format!("{:?}", metadata.permissions))],
+                        ))
                         .color_named(NamedColor::Gray),
                 );
             }
@@ -73,7 +82,10 @@ impl CommandExecutor for LoadExecutor {
 
         if server_arc.plugin_manager.is_plugin_active(&plugin_name) {
             context.source.send_feedback(
-                TextComponent::text(format!("Plugin {plugin_name} is already loaded")),
+                TextComponent::pumpkin(
+                    "commands.plugin.already_loaded",
+                    [TextComponent::text(plugin_name)],
+                ),
                 false,
             );
             return Ok(1);
@@ -91,18 +103,23 @@ impl CommandExecutor for LoadExecutor {
             match result {
                 Ok(_) => {
                     source_clone.send_feedback(
-                        TextComponent::text(format!(
-                            "Plugin {plugin_name_clone} loaded successfully"
-                        ))
+                        TextComponent::pumpkin(
+                            "commands.plugin.loaded",
+                            [TextComponent::text(plugin_name_clone)],
+                        )
                         .color_named(NamedColor::Green),
                         true,
                     );
                 }
                 Err(e) => {
                     source_clone.send_feedback(
-                        TextComponent::text(format!(
-                            "Failed to load plugin {plugin_name_clone}: {e}"
-                        )),
+                        TextComponent::pumpkin(
+                            "commands.plugin.load_failed",
+                            [
+                                TextComponent::text(plugin_name_clone),
+                                TextComponent::text(e.to_string()),
+                            ],
+                        ),
                         false,
                     );
                 }
@@ -122,7 +139,10 @@ impl CommandExecutor for UnloadExecutor {
 
         if !server_arc.plugin_manager.is_plugin_active(&plugin_name) {
             context.source.send_feedback(
-                TextComponent::text(format!("Plugin {plugin_name} is not loaded")),
+                TextComponent::pumpkin(
+                    "commands.plugin.not_loaded",
+                    [TextComponent::text(plugin_name)],
+                ),
                 false,
             );
             return Ok(1);
@@ -140,18 +160,23 @@ impl CommandExecutor for UnloadExecutor {
             match result {
                 Ok(()) => {
                     source_clone.send_feedback(
-                        TextComponent::text(format!(
-                            "Plugin {plugin_name_clone} unloaded successfully"
-                        ))
+                        TextComponent::pumpkin(
+                            "commands.plugin.unloaded",
+                            [TextComponent::text(plugin_name_clone)],
+                        )
                         .color_named(NamedColor::Green),
                         true,
                     );
                 }
                 Err(e) => {
                     source_clone.send_feedback(
-                        TextComponent::text(format!(
-                            "Failed to unload plugin {plugin_name_clone}: {e}"
-                        )),
+                        TextComponent::pumpkin(
+                            "commands.plugin.unload_failed",
+                            [
+                                TextComponent::text(plugin_name_clone),
+                                TextComponent::text(e.to_string()),
+                            ],
+                        ),
                         false,
                     );
                 }
@@ -173,24 +198,29 @@ impl CommandExecutor for HotReloadExecutor {
 
         if enabled {
             server_arc.spawn_task(async move {
-                if let Err(e) = server_clone.plugin_manager.start_watcher(&server_clone).await {
+                if let Err(e) = server_clone
+                    .plugin_manager
+                    .start_watcher(&server_clone)
+                    .await
+                {
                     source_clone.send_feedback(
-                        TextComponent::text(format!("Failed to start plugin watcher: {e}")),
+                        TextComponent::pumpkin(
+                            "commands.plugin.watcher_failed",
+                            [TextComponent::text(e.to_string())],
+                        ),
                         false,
                     );
                     return;
                 }
 
                 source_clone.send_feedback(
-                    TextComponent::text("Hot reloading has been enabled.")
+                    TextComponent::pumpkin("commands.plugin.hot_reload.enabled", [])
                         .color_named(NamedColor::Green),
                     true,
                 );
                 source_clone.send_feedback(
-                    TextComponent::text(
-                        "WARNING: Hot reloading can impact performance and should only be enabled during plugin development.",
-                    )
-                    .color_named(NamedColor::Red),
+                    TextComponent::pumpkin("commands.plugin.hot_reload.warning", [])
+                        .color_named(NamedColor::Red),
                     false,
                 );
             });
@@ -198,7 +228,7 @@ impl CommandExecutor for HotReloadExecutor {
             server_arc.spawn_task(async move {
                 server_clone.plugin_manager.stop_watcher().await;
                 source_clone.send_feedback(
-                    TextComponent::text("Hot reloading has been disabled.")
+                    TextComponent::pumpkin("commands.plugin.hot_reload.disabled", [])
                         .color_named(NamedColor::Yellow),
                     true,
                 );

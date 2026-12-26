@@ -92,6 +92,7 @@ impl Goal for PickUpBlockGoal {
                 entity.entity_id,
                 target_pos,
                 "minecraft:air".to_string(),
+                BlockStateId::AIR,
             );
         if let Some(server) = world.server.upgrade() {
             event = server.plugin_manager.fire_blocking(&server, event);

@@ -4,6 +4,7 @@ use std::sync::atomic::Ordering;
 
 use crate::block::registry::BlockActionResult;
 use crate::entity::Entity;
+use crate::entity::decoration::hanging_place_allowed;
 use crate::entity::decoration::item_frame::ItemFrameEntity;
 use crate::entity::decoration::painting::PaintingEntity;
 use crate::entity::player::Player;
@@ -90,6 +91,9 @@ impl ItemBehaviour for HangingEntityItem {
                 painting.as_ref(),
                 Some(player),
             );
+            if !hanging_place_allowed(painting.clone(), player, location, face) {
+                return BlockActionResult::Fail;
+            }
             world.play_sound(
                 Sound::EntityPaintingPlace,
                 SoundCategory::Blocks,
@@ -141,6 +145,9 @@ impl ItemBehaviour for HangingEntityItem {
             frame.set_facing(face);
             let sound = frame.get_place_sound();
             let frame_arc = Arc::new(frame);
+            if !hanging_place_allowed(frame_arc.clone(), player, location, face) {
+                return BlockActionResult::Fail;
+            }
             world.play_sound(sound, SoundCategory::Blocks, &frame_pos);
             world.emit_game_event(GameEvent::EntityPlace.name(), frame_pos);
             world.spawn_entity(frame_arc);

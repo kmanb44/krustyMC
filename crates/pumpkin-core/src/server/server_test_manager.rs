@@ -633,10 +633,10 @@ pub async fn drain_game_test_queue(server: &Arc<Server>, runner: &mut GameTestRu
             );
         }
         if cleared < requested {
-            clear.source.send_error(TextComponent::text(format!(
-                "Failed to clear {} test instances",
-                requested - cleared
-            )));
+            clear.source.send_error(TextComponent::pumpkin(
+                "commands.test.clear.failed",
+                [TextComponent::text((requested - cleared).to_string())],
+            ));
         }
     }
 
@@ -2150,7 +2150,7 @@ impl GameTestWorld for ServerGameTestWorld {
             position,
             pumpkin_util::math::vector2::Vector2::new(0.0, 0.0),
             "GameTest".to_string(),
-            TextComponent::text("GameTest"),
+            TextComponent::pumpkin("gametest.source_name", []),
             server.clone(),
         )
         .with_silent();

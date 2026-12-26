@@ -56,7 +56,9 @@ pub fn create() -> OneShot {
             let Some(from_pos) = previous_pos else {
                 return false;
             };
-            let Some(dimension) = Dimension::from_name(tick.world.dimension.minecraft_name) else {
+            let Some(dimension) =
+                crate::world::dimension_by_name(tick.world.dimension.minecraft_name)
+            else {
                 return false;
             };
 

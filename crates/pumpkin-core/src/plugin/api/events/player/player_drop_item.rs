@@ -14,15 +14,24 @@ pub struct PlayerDropItemEvent {
 
     /// The stack count of dropped items.
     pub count: u8,
+
+    /// The item entity, which spawns if no plugin cancels the event.
+    pub item_entity_id: i32,
 }
 
 impl PlayerDropItemEvent {
     #[must_use]
-    pub const fn new(player: Arc<Player>, item_name: String, count: u8) -> Self {
+    pub const fn new(
+        player: Arc<Player>,
+        item_name: String,
+        count: u8,
+        item_entity_id: i32,
+    ) -> Self {
         Self {
             player,
             item_name,
             count,
+            item_entity_id,
             cancelled: false,
         }
     }

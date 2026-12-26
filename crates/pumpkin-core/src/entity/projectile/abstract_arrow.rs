@@ -334,9 +334,18 @@ fn step_move_and_hit<A: AbstractArrow + ?Sized>(
                 hit_pos: location,
                 normal: entity.velocity.load().normalize() * -1.0,
             };
-            if hit_target_or_deflect_self(caller, hit, server) == HitOutcome::Deflected {
-                deflected = true;
-                break;
+            match hit_target_or_deflect_self(caller, hit, server) {
+                HitOutcome::Deflected => {
+                    deflected = true;
+                    break;
+                }
+                // Refused by a plugin: fly past, or a piercing arrow would find it again forever.
+                HitOutcome::Ignored => {
+                    entity.set_pos(block_hit.location);
+                    entity.velocity_dirty.store(true, Ordering::Relaxed);
+                    return;
+                }
+                HitOutcome::Hit => {}
             }
             if !entity.is_alive() {
                 break;

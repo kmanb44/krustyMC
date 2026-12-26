@@ -255,7 +255,7 @@ impl SpearItem {
             Ordering::Relaxed,
         );
         if was_hurt {
-            Self::apply_post_damage_effects(stack, target_entity);
+            Self::apply_post_damage_effects(player.get_entity(), stack, target_entity);
         }
         if target.get_living_entity().is_some()
             && let Some(weapon) = stack.get_data_component::<WeaponImpl>()
@@ -267,7 +267,7 @@ impl SpearItem {
             };
             player.damage_item_in_slot(&slot, weapon.item_damage_per_attack as i32);
         }
-        player.add_exhaustion(0.1);
+        player.add_exhaustion(0.1, "ATTACK");
         true
     }
 
@@ -415,7 +415,7 @@ impl SpearItem {
                 .remove_passenger(target_entity.entity_id);
         }
         if dealt_damage {
-            Self::apply_post_damage_effects(stack, target_entity);
+            Self::apply_post_damage_effects(attacker, stack, target_entity);
         }
         if !affected {
             return false;
@@ -557,13 +557,16 @@ impl SpearItem {
             .unwrap_or(0)
     }
 
-    fn apply_post_damage_effects(stack: &ItemStack, target: &Entity) {
+    fn apply_post_damage_effects(attacker: &Entity, stack: &ItemStack, target: &Entity) {
         let Some(enchantments) = stack.get_data_component::<EnchantmentsImpl>() else {
             return;
         };
         for (enchantment, level) in enchantments.enchantment.iter() {
             if **enchantment == Enchantment::FIRE_ASPECT {
-                target.set_on_fire_for_ticks(u32::try_from(*level).unwrap_or(0) * 80);
+                target.ignite_for_ticks(
+                    u32::try_from(*level).unwrap_or(0) * 80,
+                    Some(crate::entity::Igniter::Entity(attacker.entity_id)),
+                );
             }
         }
     }

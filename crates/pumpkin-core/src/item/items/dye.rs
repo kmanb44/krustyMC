@@ -43,6 +43,21 @@ impl ItemBehaviour for DyeItem {
                 return true;
             }
             let ent = entity.get_entity();
+            let mut color = color;
+            if let Some(server) = ent.world.load().server.upgrade() {
+                let mut event =
+                    crate::plugin::api::events::entity::sheep_dye_wool::SheepDyeWoolEvent {
+                        entity_id: ent.entity_id,
+                        dye_color: color,
+                        player_id: Some(player.entity_id()),
+                        cancelled: false,
+                    };
+                event = server.plugin_manager.fire_blocking(&server, event);
+                if event.cancelled {
+                    return true;
+                }
+                color = event.dye_color;
+            }
             ent.world.load().play_sound_expect(
                 player,
                 pumpkin_data::sound::Sound::ItemDyeUse,

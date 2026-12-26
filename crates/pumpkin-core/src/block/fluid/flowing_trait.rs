@@ -10,6 +10,25 @@ use pumpkin_world::{tick::TickPriority, world::BlockFlags};
 use std::sync::Arc;
 
 #[allow(async_fn_in_trait)]
+/// Lets plugins refuse or replace what a flowing fluid turns into.
+fn changed_fluid(
+    world: &Arc<World>,
+    block_pos: &BlockPos,
+    new_state_id: BlockStateId,
+) -> Option<BlockStateId> {
+    let Some(server) = world.server.upgrade() else {
+        return Some(new_state_id);
+    };
+    let mut event =
+        crate::plugin::api::events::block::fluid_level_change::FluidLevelChangeEvent::new(
+            *block_pos,
+            world.clone(),
+            new_state_id,
+        );
+    event = server.plugin_manager.fire_blocking(&server, event);
+    (!event.cancelled).then_some(event.new_state_id)
+}
+
 pub trait FlowingFluid: Send + Sync {
     /// Flowing fluid of this family.
     fn fluid(&self) -> &'static Fluid;
@@ -115,6 +134,9 @@ pub trait FlowingFluid: Send + Sync {
                 let new_state_id = new_state.to_state_id(fluid);
 
                 if new_state_id != current_block_state_id {
+                    let Some(new_state_id) = changed_fluid(world, block_pos, new_state_id) else {
+                        return;
+                    };
                     world.set_block_state(block_pos, new_state_id, BlockFlags::NOTIFY_ALL);
 
                     // Schedule next tick for this position
@@ -125,12 +147,8 @@ pub trait FlowingFluid: Send + Sync {
                 // Use the new state for spreading
                 state_for_spreading = new_state;
             } else {
-                if !waterlogged {
-                    world.set_block_state(
-                        block_pos,
-                        Block::AIR.default_state.id,
-                        BlockFlags::NOTIFY_ALL,
-                    );
+                if let Some(left) = changed_fluid(world, block_pos, Block::AIR.default_state.id) {
+                    world.set_block_state(block_pos, left, BlockFlags::NOTIFY_ALL);
                 }
                 return; // Don't spread if fluid is gone
             }
@@ -484,6 +502,11 @@ pub trait FlowingFluid: Send + Sync {
             .flatten()
         {
             let side_pos = block_pos.offset(direction.to_offset());
+            // As on Paper, fluids don't flow into unloaded chunks: a plugin asked about such a
+            // position would load it in the middle of the tick.
+            if world.get_block_state_id_if_loaded(&side_pos).is_none() {
+                continue;
+            }
 
             self.spread_to(world, fluid, &side_pos, props);
         }

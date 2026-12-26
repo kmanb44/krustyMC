@@ -6,6 +6,12 @@ use pumpkin_macros::{Event, cancellable};
 pub struct TimeSkipEvent {
     /// Ticks skipped.
     pub skip_amount: i64,
+
+    /// The world whose time it is.
+    pub world: uuid::Uuid,
+
+    /// Bukkit `SkipReason` name.
+    pub reason: &'static str,
 }
 
 impl TimeSkipEvent {
@@ -13,6 +19,8 @@ impl TimeSkipEvent {
     pub const fn new(skip_amount: i64) -> Self {
         Self {
             skip_amount,
+            world: uuid::Uuid::nil(),
+            reason: "CUSTOM",
             cancelled: false,
         }
     }

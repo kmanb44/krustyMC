@@ -249,8 +249,11 @@ impl BowAttackGoal {
                     entity_id,
                     "minecraft:bow".to_string(),
                     power,
+                    arrow.get_entity().entity_id,
                 );
-            event = server.plugin_manager.fire_blocking(&server, event);
+            event = world_full.while_spawning(&arrow, || {
+                server.plugin_manager.fire_blocking(&server, event)
+            });
             if event.cancelled {
                 return;
             }

@@ -181,6 +181,7 @@ impl BrewingStandBlockEntity {
         // Fire BrewEvent before mutating items
         if let Some(server) = world.server.upgrade() {
             let mut brew_event = crate::plugin::api::events::inventory::brew::BrewEvent::new(
+                world.clone(),
                 self.position,
                 self.fuel.load(Ordering::Relaxed) as u8,
             );
@@ -380,6 +381,7 @@ impl BrewingStandBlockEntity {
         let initial_power = u16::try_from(default_uses.max(0)).unwrap_or(u16::MAX);
         let fuel_power = if let Some(server) = world.server.upgrade() {
             let mut fuel_event = crate::plugin::api::events::inventory::brewing_stand_fuel::BrewingStandFuelEvent::new(
+                world.clone(),
                 self.position,
                 initial_power,
             );
@@ -803,6 +805,7 @@ impl crate::block::entities::BlockEntity for BrewingStandBlockEntity {
                         world.clone(),
                         default_ticks,
                     );
+                start_event.ingredient = Some(ingredient.clone());
                 start_event = server.plugin_manager.fire_blocking(&server, start_event);
                 if start_event.cancelled {
                     return;

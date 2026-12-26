@@ -1,5 +1,6 @@
 #[allow(clippy::wildcard_imports)]
 use super::*;
+use crate::net::java::packet_error;
 use pumpkin_util::version::JavaMinecraftVersion;
 use tracing::warn;
 
@@ -69,7 +70,8 @@ impl PendingConnection {
         debug!("Handling encryption");
         let profile_name = {
             let Some(profile) = self.gameprofile.as_ref() else {
-                self.kick(TextComponent::text("No `GameProfile`")).await;
+                debug!("No `GameProfile`");
+                self.kick(packet_error()).await;
                 return Some(PacketHandlerResult::Stop);
             };
             profile.name.clone()
@@ -103,14 +105,16 @@ impl PendingConnection {
                     EncryptionError::FailedDecrypt => "Failed to decrypt shared secret".to_owned(),
                     error => error.to_string(),
                 };
-                self.kick(TextComponent::text(reason)).await;
+                debug!("{reason}");
+                self.kick(packet_error()).await;
                 return Some(PacketHandlerResult::Stop);
             }
         };
 
         let confirms_options = self.version.load() >= JavaMinecraftVersion::V_26_4;
         if !confirms_options && let Err(error) = self.set_encryption(&stream_keys).await {
-            self.kick(TextComponent::text(error.to_string())).await;
+            debug!("Failed to enable encryption: {error}");
+            self.kick(packet_error()).await;
             return Some(PacketHandlerResult::Stop);
         }
 
@@ -129,7 +133,21 @@ impl PendingConnection {
                             translation::bedrock::DISCONNECT_LOGINFAILEDINFO_INVALIDSESSION,
                             [],
                         ),
-                        e => TextComponent::text(e.to_string()),
+                        AuthError::Banned => TextComponent::translate_cross(
+                            translation::java::DISCONNECT_LOGINFAILEDINFO_USERBANNED,
+                            translation::java::DISCONNECT_LOGINFAILEDINFO_USERBANNED,
+                            [],
+                        ),
+                        AuthError::DisallowedAction => TextComponent::translate_cross(
+                            translation::java::DISCONNECT_LOGINFAILEDINFO_INSUFFICIENTPRIVILEGES,
+                            translation::java::DISCONNECT_LOGINFAILEDINFO_INSUFFICIENTPRIVILEGES,
+                            [],
+                        ),
+                        e => TextComponent::translate_cross(
+                            translation::java::DISCONNECT_LOGINFAILEDINFO,
+                            translation::bedrock::DISCONNECT_LOGINFAILEDINFO,
+                            [TextComponent::text(e.to_string())],
+                        ),
                     })
                     .await;
                     return Some(PacketHandlerResult::Stop);
@@ -151,12 +169,13 @@ impl PendingConnection {
         server: &Arc<Server>,
     ) -> Option<PacketHandlerResult> {
         let Some(stream_keys) = self.pending_stream_keys.take() else {
-            self.kick(TextComponent::text("Unexpected acknowledgement packet"))
-                .await;
+            debug!("Unexpected acknowledgement packet");
+            self.kick(packet_error()).await;
             return Some(PacketHandlerResult::Stop);
         };
         if let Err(error) = self.set_encryption(&stream_keys).await {
-            self.kick(TextComponent::text(error.to_string())).await;
+            debug!("Failed to enable encryption: {error}");
+            self.kick(packet_error()).await;
             return Some(PacketHandlerResult::Stop);
         }
         self.finish_encrypted_login(server).await
@@ -170,32 +189,46 @@ impl PendingConnection {
             return Some(PacketHandlerResult::Stop);
         };
 
-        if let Some(online_player) = &server.get_player_by_uuid(profile.id) {
+        // Vanilla kicks the old session and lets the new login in, so a player whose old
+        // connection hasn't timed out yet can reconnect instead of being refused.
+        let online = server
+            .get_player_by_uuid(profile.id)
+            .or_else(|| server.get_player_by_name(&profile.name));
+        if let Some(online_player) = online {
             debug!(
-                "Player (IP '{}', username '{}') tried to log in with the same UUID ('{}') as an online player (username '{}')",
-                &self.address, &profile.name, &profile.id, &online_player.gameprofile.name
+                "Player (IP '{}', username '{}', UUID '{}') logged in while '{}' ('{}') was online; kicking the old session",
+                &self.address,
+                &profile.name,
+                &profile.id,
+                &online_player.gameprofile.name,
+                &online_player.gameprofile.id
             );
-            self.kick(TextComponent::translate_cross(
-                translation::java::MULTIPLAYER_DISCONNECT_DUPLICATE_LOGIN,
-                translation::bedrock::DISCONNECTIONSCREEN_LOGGEDINOTHERLOCATION,
-                [],
-            ))
-            .await;
-            return Some(PacketHandlerResult::Stop);
-        }
-
-        if let Some(online_player) = &server.get_player_by_name(&profile.name) {
-            debug!(
-                "A player (IP '{}', attempted username '{}') tried to log in with the same username as an online player (UUID '{}', username '{}')",
-                &self.address, &profile.name, &profile.id, &online_player.gameprofile.name
+            online_player.kick(
+                crate::net::DisconnectReason::LoggedInOtherLocation,
+                &TextComponent::translate_cross(
+                    translation::java::MULTIPLAYER_DISCONNECT_DUPLICATE_LOGIN,
+                    translation::bedrock::DISCONNECTIONSCREEN_LOGGEDINOTHERLOCATION,
+                    [],
+                ),
             );
-            self.kick(TextComponent::translate_cross(
-                translation::java::MULTIPLAYER_DISCONNECT_DUPLICATE_LOGIN,
-                translation::bedrock::DISCONNECTIONSCREEN_LOGGEDINOTHERLOCATION,
-                [],
-            ))
-            .await;
-            return Some(PacketHandlerResult::Stop);
+            drop(online_player);
+            let mut waited = 0;
+            while (server.get_player_by_uuid(profile.id).is_some()
+                || server.get_player_by_name(&profile.name).is_some())
+                && waited < 100
+            {
+                tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+                waited += 1;
+            }
+            if waited == 100 {
+                self.kick(TextComponent::translate_cross(
+                    translation::java::MULTIPLAYER_DISCONNECT_DUPLICATE_LOGIN,
+                    translation::bedrock::DISCONNECTIONSCREEN_LOGGEDINOTHERLOCATION,
+                    [],
+                ))
+                .await;
+                return Some(PacketHandlerResult::Stop);
+            }
         }
 
         self.finish_login(server, &profile).await
@@ -212,7 +245,11 @@ impl PendingConnection {
                 player_name: profile.name.clone(),
                 player_uuid: profile.id,
                 ip_address: self.address,
-                kick_message: TextComponent::text("Disconnected"),
+                kick_message: TextComponent::translate_cross(
+                    translation::java::MULTIPLAYER_DISCONNECT_GENERIC,
+                    translation::java::MULTIPLAYER_DISCONNECT_GENERIC,
+                    [],
+                ),
                 cancelled: false,
             };
         pre_login_event = server.plugin_manager.fire(server, pre_login_event).await;

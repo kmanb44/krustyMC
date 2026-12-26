@@ -1,4 +1,6 @@
+use pumpkin_data::BlockDirection;
 use pumpkin_macros::{Event, cancellable};
+use pumpkin_util::math::position::BlockPos;
 use pumpkin_util::math::vector3::Vector3;
 
 /// An event that occurs when a projectile hits an entity or block.
@@ -11,6 +13,8 @@ pub struct ProjectileHitEvent {
     pub hit_position: Vector3<f64>,
     /// ID of hit entity if applicable.
     pub hit_entity_id: Option<i32>,
+    /// The block that was hit and the side of it, if a block was hit.
+    pub hit_block: Option<(BlockPos, BlockDirection)>,
 }
 
 impl ProjectileHitEvent {
@@ -24,6 +28,7 @@ impl ProjectileHitEvent {
             entity_id,
             hit_position,
             hit_entity_id,
+            hit_block: None,
             cancelled: false,
         }
     }

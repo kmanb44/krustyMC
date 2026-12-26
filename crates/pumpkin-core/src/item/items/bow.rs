@@ -115,7 +115,11 @@ impl BowItem {
         }
 
         let is_crit = (power - 1.0).abs() < f32::EPSILON;
-        Self::shoot(player, weapon, &fired_projectiles, power, 1.0, is_crit);
+        if !Self::shoot(player, weapon, &fired_projectiles, power, 1.0, is_crit) {
+            // The client already took the arrow away.
+            player.sync_inventory_to_client();
+            return;
+        }
 
         // Consume arrow (if not creative and no Infinity)
         if let Some(slot) = arrow_slot
@@ -175,7 +179,7 @@ impl BowItem {
         )
     }
 
-    /// Shoot projectile matching vanilla `ProjectileWeaponItem::shoot`.
+    /// Shoot projectile matching vanilla `ProjectileWeaponItem::shoot`, `false` if none flew.
     pub fn shoot(
         player: &Player,
         weapon: &ItemStack,
@@ -183,16 +187,16 @@ impl BowItem {
         power: f32,
         uncertainty: f32,
         is_crit: bool,
-    ) {
+    ) -> bool {
         if power < 0.1 || projectiles.is_empty() {
-            return;
+            return false;
         }
 
         let world = player.world();
         let is_creative = player.gamemode.load() == GameMode::Creative;
         let speed = power * ProjectileWeaponItem::ARROW_SPEED_MULTIPLIER;
 
-        ProjectileWeaponItem::shoot_projectiles(
+        if !ProjectileWeaponItem::shoot_projectiles(
             &world,
             player.get_entity(),
             weapon,
@@ -201,7 +205,9 @@ impl BowItem {
             uncertainty,
             is_crit,
             is_creative,
-        );
+        ) {
+            return false;
+        }
 
         let sound_pitch = 1.0 / (rand::random::<f32>() * 0.4 + 1.2) + power * 0.5;
         let sound_packet = CSoundEffect::new(
@@ -214,6 +220,7 @@ impl BowItem {
         );
         let chunk_pos = player.get_entity().chunk_pos.load();
         world.broadcast_to_chunk(chunk_pos, &sound_packet);
+        true
     }
 
     /// Fire an arrow from the bow with explicit critical flag

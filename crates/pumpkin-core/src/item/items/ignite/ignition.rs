@@ -1,5 +1,6 @@
 use crate::block::blocks::fire::FireBlockBase;
 use crate::block::blocks::fire::fire::FireBlock;
+use crate::entity::Entity;
 use crate::world::World;
 use pumpkin_data::tag::Taggable;
 use pumpkin_data::{Block, BlockStateId, tag};
@@ -11,12 +12,17 @@ pub struct Ignition;
 impl Ignition {
     /// Lights `block` at `location` itself if it can be lit (campfires, candles, candle
     /// cakes), otherwise places a fire block at `fire_pos`.
+    /// Plugins are asked first.
+    #[expect(clippy::too_many_arguments)]
     pub fn ignite_block<F>(
         ignite_logic: F,
         world: &Arc<World>,
         location: BlockPos,
         fire_pos: BlockPos,
         block: &Block,
+        cause: &'static str,
+        entity: Option<&Entity>,
+        source: Option<BlockPos>,
     ) -> bool
     where
         F: FnOnce(Arc<World>, BlockPos, BlockStateId),
@@ -26,12 +32,18 @@ impl Ignition {
         let state_id = world.get_block_state_id(&location);
 
         if let Some(new_state_id) = can_be_lit(block, state_id) {
+            if !world.may_ignite(location, cause, entity, source) {
+                return false;
+            }
             ignite_logic(world.clone(), location, new_state_id);
             return true;
         }
 
         let state_id = FireBlock.get_state_for_position(world, &fire_block, &fire_pos);
         if FireBlockBase::can_place_at(world, &fire_pos) {
+            if !world.may_ignite(fire_pos, cause, entity, source) {
+                return false;
+            }
             ignite_logic(world.clone(), fire_pos, state_id);
             return true;
         }

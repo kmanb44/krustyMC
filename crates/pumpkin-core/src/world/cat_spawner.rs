@@ -139,6 +139,10 @@ impl CatSpawner {
             f64::from(spawn_pos.0.z) + 0.5,
         ));
         entity.set_rotation(0.0, 0.0);
-        world.spawn_entity(cat);
+        world.spawn_creature(
+            cat,
+            crate::plugin::api::events::entity::creature_spawn::CreatureSpawnReason::Natural,
+            None,
+        );
     }
 }

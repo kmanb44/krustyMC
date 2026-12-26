@@ -306,6 +306,10 @@ impl ShulkerEntity {
 }
 
 impl Mob for ShulkerEntity {
+    fn remove_when_far_away(&self, _distance_sq: f64) -> bool {
+        false
+    }
+
     fn is_monster_class(&self) -> bool {
         false
     }
@@ -476,7 +480,7 @@ impl Goal for ShulkerAttackGoal {
                 target_pos,
                 shulker.get_attach_face().axis_of(),
             );
-            world.spawn_entity_non_save(Arc::new(bullet));
+            world.spawn_entity(Arc::new(bullet));
 
             let pitch =
                 1.0 + (mob.get_random().random::<f32>() - mob.get_random().random::<f32>()) * 0.2;

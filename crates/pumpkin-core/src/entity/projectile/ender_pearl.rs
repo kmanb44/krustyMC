@@ -151,7 +151,7 @@ impl EntityBase for EnderPearlEntity {
                         EntitySpawnReason::Triggered,
                         None,
                     );
-                    world.spawn_entity(endermite);
+                    world.spawn_creature(endermite, crate::plugin::api::events::entity::creature_spawn::CreatureSpawnReason::EnderPearl, None);
                 }
             }
 

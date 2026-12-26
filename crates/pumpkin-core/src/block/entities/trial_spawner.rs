@@ -1157,7 +1157,9 @@ impl TrialSpawner {
                 spawner_pos,
             );
         if let Some(server) = world.server.upgrade() {
-            event = server.plugin_manager.fire_blocking(&server, event);
+            event = world.while_spawning(&entity, || {
+                server.plugin_manager.fire_blocking(&server, event)
+            });
         }
         if event.cancelled {
             return None;
@@ -1172,7 +1174,11 @@ impl TrialSpawner {
                 None,
             );
         }
-        world.spawn_entity(entity);
+        world.spawn_creature(
+            entity,
+            crate::plugin::api::events::entity::creature_spawn::CreatureSpawnReason::TrialSpawner,
+            None,
+        );
 
         let flame_data = i32::from(self.is_ominous);
         world.sync_world_event(

@@ -491,9 +491,6 @@ impl FoxEntity {
             Vector3::rotation_vector(f64::from(entity.pitch.load()), f64::from(entity.yaw.load()));
         let spawn_pos = Vector3::new(pos.x + look.x, pos.y + 1.0, pos.z + look.z);
         let item = Entity::new(world.clone(), spawn_pos, &EntityType::ITEM);
-        if !world.fire_item_spawn_event(&item, &stack) {
-            return;
-        }
         let thrown_item = Arc::new(ItemEntity::new(item, stack));
         thrown_item.set_pickup_delay(SPIT_ITEM_PICKUP_DELAY);
         thrown_item.set_thrower(entity.entity_uuid);

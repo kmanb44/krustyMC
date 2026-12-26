@@ -369,6 +369,17 @@ impl EnchantmentHelper {
                         Some(attacker),
                         direct_entity,
                     ) {
+                        if let EnchantmentEntityEffect::Ignite { duration } =
+                            &targeted_effect.effect
+                        {
+                            target.ignite(
+                                duration.calculate(level),
+                                Some(crate::entity::Igniter::Entity(
+                                    attacker.get_entity().entity_id,
+                                )),
+                            );
+                            continue;
+                        }
                         Self::apply_post_attack_effect(
                             world,
                             level,

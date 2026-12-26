@@ -18,7 +18,10 @@ pub trait Shearable: Mob {
     ///
     /// Player interactions run in parallel, so two shears can pass [`Self::ready_for_shearing`] at once.
     /// Implementations claim their shear state with one atomic swap so only one of them drops loot.
-    fn shear(&self, sound_category: SoundCategory, tool: &ItemStack) -> bool;
+    fn shear(&self, sound_category: SoundCategory, drops: Vec<ItemStack>) -> bool;
+
+    /// What shearing with `tool` gives.
+    fn shearing_drops(&self, tool: &ItemStack) -> Vec<ItemStack>;
 
     fn ready_for_shearing(&self) -> bool;
 }
@@ -51,21 +54,12 @@ fn shear_with_player(
 ) -> bool {
     let entity = &shearable.get_mob_entity().living_entity.entity;
     let world = entity.world.load();
-    if let Some(server) = world.server.upgrade() {
-        let event = PlayerShearEntityEvent {
-            player: player.clone(),
-            entity_id: entity.entity_id,
-            hand: hand.map_or(0, Hand::packet_id),
-            cancelled: false,
-        };
-        let event = server.plugin_manager.fire_blocking(&server, event);
-        if event.cancelled {
-            return false;
-        }
-    }
+    let Some(drops) = ask_shear(player, entity, tool, hand, shearable.shearing_drops(tool)) else {
+        return false;
+    };
 
     let pos = entity.pos.load();
-    if !shearable.shear(SoundCategory::Players, tool) {
+    if !shearable.shear(SoundCategory::Players, drops) {
         return false;
     }
     world.emit_game_event_with_context(
@@ -85,6 +79,31 @@ fn shear_with_player(
         }
     }
     true
+}
+
+/// Asks plugins whether `player` may shear `entity`; what falls then.
+pub(crate) fn ask_shear(
+    player: &Arc<Player>,
+    entity: &crate::entity::Entity,
+    tool: &ItemStack,
+    hand: Option<Hand>,
+    drops: Vec<ItemStack>,
+) -> Option<Vec<ItemStack>> {
+    let Some(server) = entity.world.load().server.upgrade() else {
+        return Some(drops);
+    };
+    let mut event = PlayerShearEntityEvent {
+        player: player.clone(),
+        entity_id: entity.entity_id,
+        hand: hand
+            .unwrap_or_else(|| crate::item::items::bucket::hand_holding(player, tool.item))
+            .packet_id(),
+        item: tool.clone(),
+        drops,
+        cancelled: false,
+    };
+    event = server.plugin_manager.fire_blocking(&server, event);
+    (!event.cancelled).then_some(event.drops)
 }
 
 /// Vanilla `Entity.dropFromShearingLootTable`

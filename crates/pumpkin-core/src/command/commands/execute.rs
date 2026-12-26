@@ -947,7 +947,11 @@ fn execute_summon_modifier(
         context.source.world(),
         Uuid::new_v4(),
     );
-    context.source.world().spawn_entity(entity.clone());
+    context.source.world().spawn_creature(
+        entity.clone(),
+        crate::plugin::api::events::entity::creature_spawn::CreatureSpawnReason::Command,
+        None,
+    );
     let mut source = context.source.as_ref().clone();
     source.entity = Some(entity);
     Ok(vec![Arc::new(source)])

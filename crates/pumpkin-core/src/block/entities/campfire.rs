@@ -1,13 +1,14 @@
 use super::BlockEntity;
 use crate::entity::Entity;
 use crate::entity::item::ItemEntity;
+use crate::server::recipe::cooking_recipe;
 use crate::world::World;
 use pumpkin_data::Block;
 use pumpkin_data::block_properties::CampfireLikeProperties;
 use pumpkin_data::entity::EntityType;
 use pumpkin_data::item::Item;
 use pumpkin_data::item_stack::ItemStack;
-use pumpkin_data::recipes::{CookingRecipeKind, get_cooking_recipe_with_ingredient};
+use pumpkin_data::recipes::CookingRecipeKind;
 use pumpkin_nbt::compound::NbtCompound;
 use pumpkin_nbt::tag::NbtTag;
 use pumpkin_util::math::position::BlockPos;
@@ -109,8 +110,7 @@ impl BlockEntity for CampfireBlockEntity {
                 continue;
             }
 
-            let Some(recipe) =
-                get_cooking_recipe_with_ingredient(stack.item, CookingRecipeKind::CampfireCooking)
+            let Some(recipe) = cooking_recipe(stack.item, CookingRecipeKind::CampfireCooking)
             else {
                 continue;
             };
@@ -153,7 +153,13 @@ impl BlockEntity for CampfireBlockEntity {
                 continue;
             }
 
-            let Some(result_item) = Item::from_registry_key(recipe.result.id) else {
+            let Some(result_item) = Item::from_registry_key(
+                recipe
+                    .result
+                    .id
+                    .strip_prefix("minecraft:")
+                    .unwrap_or(recipe.result.id),
+            ) else {
                 continue;
             };
 
@@ -164,6 +170,7 @@ impl BlockEntity for CampfireBlockEntity {
                     world.clone(),
                     stack.clone(),
                     result.clone(),
+                    recipe.recipe_id.to_string(),
                 );
                 event = server.plugin_manager.fire_blocking(&server, event);
                 if event.cancelled {

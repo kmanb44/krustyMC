@@ -118,7 +118,15 @@ impl BlockBehaviour for CandleCakeBlock {
 
     fn on_projectile_hit(&self, args: OnProjectileHitArgs<'_>) {
         let mut properties = CandleCakeProperties::from_state_id(args.state.id);
-        if args.projectile.is_on_fire() && !properties.lit {
+        if args.projectile.is_on_fire()
+            && !properties.lit
+            && args.world.may_ignite(
+                *args.position,
+                "ARROW",
+                Some(args.projectile.get_entity()),
+                None,
+            )
+        {
             properties.lit = true;
             args.world.set_block_state(
                 args.position,

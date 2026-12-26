@@ -188,7 +188,7 @@ impl Action {
         advancement: &'static Advancement,
         criterion: &str,
     ) -> bool {
-        let (performed, result) = {
+        let (mut performed, mut result) = {
             let mut guard = player
                 .advancements
                 .lock()
@@ -206,6 +206,8 @@ impl Action {
         };
 
         if matches!(self, Self::Grant) {
+            result = PlayerAdvancement::approve_award(player, advancement, criterion, result);
+            performed = result.awarded();
             PlayerAdvancement::finish_award(player, advancement, result);
         }
         performed

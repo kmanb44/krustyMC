@@ -5,6 +5,7 @@ use crate::data::VanillaData;
 use crate::data::datapack::DatapackManager;
 use crate::data::player_server::ServerPlayerData;
 use crate::entity::NBTStorage;
+use crate::entity::player::CustomScoreboard;
 use crate::entity::player::simulated_player::SimulatedPlayer;
 use crate::item::registry::ItemRegistry;
 use crate::net::authentication::fetch_mojang_public_keys;
@@ -16,6 +17,7 @@ use crate::plugin::server::server_broadcast::ServerBroadcastEvent;
 use crate::server::tick_rate_manager::ServerTickRateManager;
 use crate::world::WorldPortal;
 use crate::world::custom_bossbar::CustomBossbars;
+use crate::world::scoreboard::Scoreboard;
 use crate::{
     command::node::dispatcher::CommandDispatcher, entity::player::Player, world::World,
     world::map::MapManager,
@@ -130,6 +132,12 @@ pub struct Server {
     pub mojang_public_keys: ArcSwap<Vec<RsaPublicKey>>,
     /// The server's custom bossbars
     pub bossbars: std::sync::Mutex<CustomBossbars>,
+    /// The scoreboard of the whole server. Every world holds this one.
+    pub scoreboard: Arc<std::sync::Mutex<Scoreboard>>,
+    /// Scoreboard recipients, whichever world holds them. A player that changes worlds is in
+    /// neither world's list for a moment, and scoreboard packets must still reach it, as
+    /// vanilla sends them to every player of its `PlayerList`.
+    pub(crate) players: ArcSwap<Vec<Arc<Player>>>,
     /// Manages all maps on the server
     pub map_manager: MapManager,
     /// The default gamemode when a player joins the server (reset every restart)
@@ -188,6 +196,20 @@ pub struct Server {
 }
 
 impl Server {
+    /// Moves a saved player whose world is gone to the spawn of `world`, instead of the same
+    /// coordinates in another world.
+    fn move_to_spawn(data: &mut pumpkin_nbt::compound::NbtCompound, world: &World) {
+        let (spawn, _, _) = world.get_spawn_location();
+        let [x, y, z] = [spawn.0.x, spawn.0.y, spawn.0.z].map(f64::from);
+        data.put_list(
+            "Pos",
+            [x + 0.5, y, z + 0.5]
+                .into_iter()
+                .map(pumpkin_nbt::tag::NbtTag::Double)
+                .collect(),
+        );
+    }
+
     #[expect(clippy::too_many_lines)]
     pub async fn new(
         basic_config: BasicConfiguration,
@@ -371,7 +393,9 @@ impl Server {
             listing,
             branding: CachedBranding::new(),
             bossbars: std::sync::Mutex::new(CustomBossbars::new()),
-            map_manager: MapManager::new(),
+            scoreboard: Arc::default(),
+            players: ArcSwap::default(),
+            map_manager: MapManager::with_world_folder(world_path.clone()),
             defaultgamemode,
             player_data_storage,
             command_storage: std::sync::Mutex::new(std::collections::HashMap::new()),
@@ -560,6 +584,17 @@ impl Server {
             })
     }
 
+    /// Returns the world holding the shared world spawn, falling back to the overworld.
+    pub fn find_respawn_dimension(&self) -> Arc<World> {
+        let level_info = self.level_info.load();
+        self.worlds
+            .load()
+            .iter()
+            .find(|w| w.dimension.minecraft_name == level_info.spawn_dimension)
+            .cloned()
+            .unwrap_or_else(|| self.get_world_from_dimension(&Dimension::OVERWORLD))
+    }
+
     pub fn create_world(self: &Arc<Self>, name: String, dimension: Dimension) -> Arc<World> {
         self.create_world_with_seed(name, dimension, None)
     }
@@ -586,7 +621,8 @@ impl Server {
             .load()
             .iter()
             .any(|w| w.get_world_name() == name);
-        let world_path = self.basic_config.get_world_path().join(name);
+        let world_path = self.basic_config.get_world_path().join(&name);
+        let world_name = name;
         let registry = self.block_registry.clone();
         let l_info = self.level_info.clone();
         let weak = Arc::downgrade(self);
@@ -637,7 +673,9 @@ impl Server {
             .with_dimension_type_attributes(dimension);
         let level =
             pumpkin_world::dimension::into_level(dimension.clone(), &config, world_path, seed);
-        let world: World = World::load(level.clone(), l_info, dimension, registry, weak);
+        let own_dimension = crate::world::added_dimension(&world_name, &dimension);
+        let mut world = World::load(level.clone(), l_info, dimension, registry, weak);
+        world.dimension = own_dimension; // after `load`, which makes the UUID from the type
         let world = Arc::new(world);
         let portal: Arc<dyn WorldPortalExt> = Arc::new(WorldPortal(world.clone()));
         level.world_portal.store(Arc::new(Some(portal)));
@@ -715,9 +753,19 @@ impl Server {
             .datapack_manager
             .execute_function(server, &source, "#minecraft:load");
 
+        self.send_recipes();
+        crate::plugin::api::events::small::Small::ResourcesReloaded.ask_server(server, |_| {});
+    }
+
+    /// Tells everyone which recipes there are, after a change.
+    pub fn send_recipes(&self) {
         let dynamic_recipes = self.recipe_manager.get_dynamic_recipes_internal();
         for player in self.get_all_players() {
             if let crate::net::ClientPlatform::Java(java_client) = player.client.as_ref() {
+                java_client.send_recipe_data(&dynamic_recipes);
+                if !self.advanced_config.recipe.send_recipes {
+                    continue;
+                }
                 let add_packet = pumpkin_protocol::java::client::play::CRecipeBookAdd::new(
                     true,
                     &dynamic_recipes,
@@ -809,16 +857,20 @@ impl Server {
         &self,
         id: &uuid::Uuid,
     ) -> Option<(Arc<World>, Option<pumpkin_nbt::compound::NbtCompound>)> {
-        let first_world = self.worlds.load().first().cloned()?;
-        let Ok(Some(data)) = self.player_data_storage.load_data(id) else {
-            return Some((first_world, None));
+        if self.worlds.load().is_empty() {
+            return None;
+        }
+        let respawn_world = self.find_respawn_dimension();
+        let Ok(Some(mut data)) = self.player_data_storage.load_data(id) else {
+            return Some((respawn_world, None));
         };
         let Some(dimension_key) = data.get_string("Dimension") else {
-            return Some((first_world, Some(data)));
+            return Some((respawn_world, Some(data)));
         };
-        let Some(dimension) = Dimension::from_name(dimension_key) else {
+        let Some(dimension) = crate::world::dimension_by_name(dimension_key) else {
             warn!("Invalid dimension key in player data: {dimension_key}");
-            return Some((first_world, Some(data)));
+            Self::move_to_spawn(&mut data, &respawn_world);
+            return Some((respawn_world, Some(data)));
         };
         Some((self.get_world_from_dimension(dimension), Some(data)))
     }
@@ -890,11 +942,11 @@ impl Server {
     ) -> Option<(Arc<Player>, Arc<World>)> {
         send_cancellable_blocking! {{
             self;
-            &mut PlayerLoginEvent::new(player.clone(), TextComponent::text("You have been kicked from the server"));
+            &mut PlayerLoginEvent::new(player.clone(), TextComponent::translate_cross(pumpkin_data::translation::java::MULTIPLAYER_DISCONNECT_GENERIC, pumpkin_data::translation::java::MULTIPLAYER_DISCONNECT_GENERIC, []));
             'after: {
                 player.screen_handler_sync_handler.store_player(player.clone());
                 if !self.admit_player(&world, &player) {
-                    player.kick(DisconnectReason::Shutdown, &TextComponent::text("Server stopped"));
+                    player.kick(DisconnectReason::Shutdown, &TextComponent::translate_cross(pumpkin_data::translation::java::MULTIPLAYER_DISCONNECT_SERVER_SHUTDOWN, pumpkin_data::translation::java::MULTIPLAYER_DISCONNECT_SERVER_SHUTDOWN, []));
                     player.client.clear_player();
                     return None;
                 }
@@ -1098,15 +1150,77 @@ impl Server {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .remove_player(player);
+        self.forget_player(player);
+        // The same account may already be back in.
+        if self.get_player_by_uuid(player.gameprofile.id).is_none() {
+            for world in self.worlds.load().iter() {
+                world.broadcast_player_list_removal(player);
+            }
+        }
     }
 
-    /// Adds player to `world` unless shutdown already closed admission.
-    fn admit_player(&self, world: &World, player: &Arc<Player>) -> bool {
+    /// Adds the player to `world` unless shutdown already closed admission.
+    pub(crate) fn admit_player(&self, world: &World, player: &Arc<Player>) -> bool {
         let closed = self
             .admission_closed
             .read()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         !*closed && world.add_player(player).is_ok()
+    }
+
+    pub(crate) fn has_scoreboard_recipient(&self, player: &Player) -> bool {
+        self.players
+            .load()
+            .iter()
+            .any(|other| std::ptr::eq(other.as_ref(), player))
+    }
+
+    /// Enqueues the first scoreboard snapshot once the client can receive play packets.
+    pub(crate) fn initialize_scoreboard(&self, player: &Arc<Player>) {
+        let shared = self
+            .scoreboard
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let custom = player
+            .custom_scoreboard
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if player.client.closed() || self.has_scoreboard_recipient(player) {
+            return;
+        }
+
+        match (player.client.as_ref(), custom.as_ref()) {
+            (ClientPlatform::Java(_), Some(CustomScoreboard::Java(board))) => {
+                board.send_to_player(player);
+            }
+            (ClientPlatform::Bedrock(_), Some(CustomScoreboard::Bedrock(board))) => {
+                board.send_to_player(player);
+            }
+            _ => shared.send_to_player(player),
+        }
+        // Subscribe before releasing either lock, so a change is in the snapshot or follows it.
+        self.track_scoreboard_player(player);
+    }
+
+    fn track_scoreboard_player(&self, player: &Arc<Player>) {
+        self.players.rcu(|players| {
+            let mut players = (**players).clone();
+            if !player.client.closed() {
+                players.push(player.clone());
+            }
+            players
+        });
+    }
+
+    /// Takes `player` out of the server's players.
+    fn forget_player(&self, player: &Player) {
+        self.players.rcu(|players| {
+            players
+                .iter()
+                .filter(|other| !std::ptr::eq(other.as_ref(), player))
+                .cloned()
+                .collect::<Vec<_>>()
+        });
     }
 
     /// Refuses all later joins. Returns once every join in progress is in a world
@@ -1594,6 +1708,20 @@ impl Server {
 
         // Global tasks
         self.player_data_storage.tick(self);
+
+        // Upstream #4332: entities follow the world autosave, like vanilla.
+        let tick = self.tick_count.load(Ordering::Relaxed) as u64;
+        for world in worlds.iter() {
+            let autosave = world.level.autosave_ticks;
+            if autosave > 0
+                && tick > 0
+                && tick.is_multiple_of(autosave)
+                && world.level.save_enabled.load(Ordering::Relaxed)
+            {
+                let world = world.clone();
+                self.spawn_task(async move { world.autosave_entities().await });
+            }
+        }
     }
 
     /// Vanilla `tickChildren` "timeSync": every 20 ticks, also while frozen.

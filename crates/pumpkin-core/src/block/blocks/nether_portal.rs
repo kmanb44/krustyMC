@@ -116,7 +116,7 @@ impl BlockBehaviour for NetherPortalBlock {
             mob.get_entity()
                 .portal_cooldown
                 .store(300, Ordering::Relaxed);
-            args.world.spawn_entity(mob);
+            args.world.spawn_creature(mob, crate::plugin::api::events::entity::creature_spawn::CreatureSpawnReason::NetherPortal, None);
         }
     }
 

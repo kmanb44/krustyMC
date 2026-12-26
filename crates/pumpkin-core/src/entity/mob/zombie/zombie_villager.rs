@@ -206,15 +206,17 @@ impl ZombieVillagerEntity {
         self.conversion_time.store(ticks, Ordering::Relaxed);
         self.set_converting(true);
         living.remove_effect(&StatusEffect::WEAKNESS);
-        living.add_effect(Effect {
-            effect_type: &StatusEffect::STRENGTH,
-            duration: ticks,
-            // min(difficulty - 1, 0) is 0 everywhere but Peaceful.
-            amplifier: 0,
-            ambient: false,
-            show_particles: true,
-            show_icon: true,
-            blend: false,
+        crate::entity::effect::because("CONVERSION", || {
+            living.add_effect(Effect {
+                effect_type: &StatusEffect::STRENGTH,
+                duration: ticks,
+                // min(difficulty - 1, 0) is 0 everywhere but Peaceful.
+                amplifier: 0,
+                ambient: false,
+                show_particles: true,
+                show_icon: true,
+                blend: false,
+            })
         });
         entity.world.load().send_entity_status(
             entity,
@@ -330,14 +332,16 @@ impl ZombieVillagerEntity {
                     );
                 }
 
-                villager.mob_entity.living_entity.add_effect(Effect {
-                    effect_type: &StatusEffect::NAUSEA,
-                    duration: Self::NAUSEA_DURATION,
-                    amplifier: 0,
-                    ambient: false,
-                    show_particles: true,
-                    show_icon: true,
-                    blend: false,
+                crate::entity::effect::because("CONVERSION", || {
+                    villager.mob_entity.living_entity.add_effect(Effect {
+                        effect_type: &StatusEffect::NAUSEA,
+                        duration: Self::NAUSEA_DURATION,
+                        amplifier: 0,
+                        ambient: false,
+                        show_particles: true,
+                        show_icon: true,
+                        blend: false,
+                    })
                 });
                 if !entity.is_silent() {
                     world.sync_world_event(

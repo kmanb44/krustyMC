@@ -389,10 +389,34 @@ impl EntityBase for ExperienceOrbEntity {
             false
         };
         if can_pickup {
+            let asked = crate::plugin::api::events::small::Small::PickupExperience.ask(
+                &self.entity.world.load(),
+                |event| {
+                    event.entity = Some(player.entity_id());
+                    event.other = Some(self.entity.entity_id);
+                    event.value = self.amount as i32;
+                },
+            );
+            if asked.as_ref().is_some_and(|event| event.cancelled) {
+                return;
+            }
+            if let Some(server) = self.entity.world.load().server.upgrade() {
+                let mut event = crate::plugin::player::player_exp_cooldown_change::PlayerExpCooldownChangeEvent {
+                    player: player.clone(),
+                    new_cooldown: 2,
+                    cancelled: false,
+                };
+                event = server.plugin_manager.fire_blocking(&server, event);
+                *player
+                    .experience_pick_up_delay
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner) =
+                    u32::try_from(event.new_cooldown).unwrap_or(0);
+            }
             player.living_entity.pickup(&self.entity, 1);
             self.entity.remove();
-            let amount = i32::try_from(self.amount).unwrap_or(i32::MAX);
-            let remaining = player.apply_mending_from_xp(amount);
+            let amount = asked.map_or(self.amount as i32, |event| event.value);
+            let remaining = player.apply_mending_from_xp(amount, self.entity.entity_id);
             if remaining > 0 {
                 player.add_experience_points(remaining);
             }

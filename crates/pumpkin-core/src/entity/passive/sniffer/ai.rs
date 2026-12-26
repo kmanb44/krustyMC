@@ -59,7 +59,7 @@ pub(super) fn store_explored_position(
     pos: BlockPos,
 ) {
     let world = sniffer.get_entity().world.load();
-    let Some(dimension) = Dimension::from_name(world.dimension.minecraft_name) else {
+    let Some(dimension) = crate::world::dimension_by_name(world.dimension.minecraft_name) else {
         return;
     };
     let global_pos = GlobalPos::new(dimension, pos);

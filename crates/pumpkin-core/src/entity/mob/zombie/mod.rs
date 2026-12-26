@@ -527,7 +527,7 @@ impl ZombieEntityBase {
                 EntitySpawnReason::Reinforcement,
                 None,
             );
-            world.spawn_entity(reinforcement.clone());
+            world.spawn_creature(reinforcement.clone(), crate::plugin::api::events::entity::creature_spawn::CreatureSpawnReason::Reinforcements, None);
             self.mob_entity.living_entity.update_attribute(
                 &Attributes::SPAWN_REINFORCEMENTS,
                 |attribute| {
@@ -580,7 +580,10 @@ impl ZombieEntityBase {
             && entity.is_on_fire()
             && mob.get_random().random::<f32>() < difficulty * 0.3
         {
-            target.set_on_fire_for((2 * difficulty as i32) as f32);
+            target.ignite(
+                (2 * difficulty as i32) as f32,
+                Some(crate::entity::Igniter::Entity(entity.entity_id)),
+            );
         }
         true
     }

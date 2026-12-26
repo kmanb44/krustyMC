@@ -46,7 +46,6 @@ use crate::entity::{
     passive::animal::Animal,
     player::Player,
 };
-use crate::plugin::api::events::entity::entity_drop_item::EntityDropItemEvent;
 use crate::world::World;
 use goals::{PandaBreedGoal, PandaGoal, PandaSitGoal, attack_goal, hurt_by_target_goal};
 use lie_on_back::PandaLieOnBackGoal;
@@ -490,42 +489,34 @@ impl PandaEntity {
 
     /// A plugin can cancel the drop through `EntityDropItemEvent`, and the panda then keeps what it holds.
     pub fn drop_main_hand_item(&self) -> bool {
-        self.drop_main_hand_item_if(|held| self.plugin_allows_drop(held))
+        self.drop_main_hand_item_if(|held| self.spawn_stack_at_feet(held))
     }
 
-    /// `drop_main_hand_item` with the plugin decision passed in.
-    fn drop_main_hand_item_if(&self, allowed: impl FnOnce(&ItemStack) -> bool) -> bool {
+    /// `drop_main_hand_item` with the drop itself, which may be refused, passed in.
+    fn drop_main_hand_item_if(&self, drop: impl FnOnce(ItemStack) -> bool) -> bool {
         let held = self.main_hand_item();
         if held.is_empty() {
             return false;
         }
-        if allowed(&held) {
-            let held = self.set_main_hand_item(ItemStack::EMPTY.clone());
-            self.get_entity().spawn_at_location(held);
+        if drop(held) {
+            self.set_main_hand_item(ItemStack::EMPTY.clone());
         }
         true
     }
 
     fn spawn_stack_at_feet(&self, stack: ItemStack) -> bool {
-        if stack.is_empty() || !self.plugin_allows_drop(&stack) {
+        if stack.is_empty() {
             return false;
         }
-        self.get_entity().spawn_at_location(stack);
-        true
-    }
-
-    /// Fires `EntityDropItemEvent` for a drop at the panda's feet; false when a plugin cancelled it.
-    fn plugin_allows_drop(&self, stack: &ItemStack) -> bool {
         let entity = self.get_entity();
-        let mut drop_event = EntityDropItemEvent::new(
-            entity.entity_id,
-            format!("minecraft:{}", stack.item.registry_key),
-            stack.item_count,
-        );
-        if let Some(server) = entity.world.load().server.upgrade() {
-            drop_event = server.plugin_manager.fire_blocking(&server, drop_event);
-        }
-        !drop_event.cancelled
+        entity.drop_item_entity(crate::entity::item::ItemEntity::new(
+            Entity::new(
+                entity.world.load_full(),
+                entity.pos.load(),
+                &EntityType::ITEM,
+            ),
+            stack,
+        ))
     }
 
     /// Vanilla `tryToSit`: out of the water the panda stops walking and sits down.
@@ -1288,7 +1279,7 @@ mod tests {
         assert_eq!(panda.main_hand_item().item.id, Item::BAMBOO.id);
         assert_eq!(dropped_items(&world, &panda), 0);
 
-        assert!(panda.drop_main_hand_item_if(|held| held.item.id == Item::BAMBOO.id));
+        assert!(panda.drop_main_hand_item_if(|held| panda.spawn_stack_at_feet(held)));
         assert!(panda.main_hand_item().is_empty());
         assert_eq!(dropped_items(&world, &panda), 1);
         world.level.shutdown().await;

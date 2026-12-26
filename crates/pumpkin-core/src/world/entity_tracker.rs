@@ -82,6 +82,8 @@ pub struct TrackedEntity {
     pub update_interval: u32,
     pub track_deltas: bool,
     seen_by: RwLock<FxHashMap<Uuid, Arc<Player>>>,
+    /// Players a plugin keeps this entity from, until it leaves their range.
+    refused: std::sync::Mutex<FxHashSet<Uuid>>,
     /// Bedrock players in `seen_by`.
     bedrock_watchers: AtomicU32,
     pub last_section_pos: AtomicCell<Vector3<i32>>,
@@ -127,6 +129,7 @@ impl TrackedEntity {
             update_interval,
             track_deltas,
             seen_by: RwLock::default(),
+            refused: std::sync::Mutex::default(),
             bedrock_watchers: AtomicU32::new(0),
             last_section_pos: AtomicCell::new(last_section_pos),
             pos_dirty: AtomicBool::new(false),
@@ -518,7 +521,10 @@ impl TrackedEntity {
         let visible_range_blocks = f64::from((effective_range as i32).min(player_vd) * 16);
         let range_sq = visible_range_blocks * visible_range_blocks;
 
-        if dist_sq <= range_sq && self.broadcast_to_player(player) {
+        if dist_sq <= range_sq
+            && self.broadcast_to_player(player)
+            && player.can_see(&self.entity.get_entity().entity_uuid)
+        {
             if !chunk_changed
                 && self
                     .seen_by
@@ -544,6 +550,11 @@ impl TrackedEntity {
                 {
                     return;
                 }
+                if crate::plugin::api::events::small::Small::TrackEntity.is_wanted()
+                    && self.refused().contains(&player.gameprofile.id)
+                {
+                    return;
+                }
                 let inserted = self
                     .seen_by
                     .write()
@@ -555,6 +566,10 @@ impl TrackedEntity {
                         self.bedrock_watchers.fetch_add(1, Relaxed);
                     }
                     self.add_pairing(player);
+                    self.tell(
+                        crate::plugin::api::events::small::Small::TrackEntity,
+                        player,
+                    );
                 }
                 return;
             }
@@ -975,8 +990,27 @@ impl TrackedEntity {
         }
     }
 
+    fn refused(&self) -> std::sync::MutexGuard<'_, FxHashSet<Uuid>> {
+        self.refused
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Locks are held around here, so plugins hear it at the start of the next tick.
+    fn tell(&self, kind: crate::plugin::api::events::small::Small, player: &Player) {
+        if kind.is_wanted() {
+            let mut news = crate::plugin::api::events::small::SmallEvent::new(kind);
+            news.entity = Some(player.entity_id());
+            news.other = Some(self.entity_id);
+            player.world().small_news.push(news);
+        }
+    }
+
     /// Vanilla `TrackedEntity.removePlayer`: despawn on the client, only if it was paired.
     pub fn remove_player(&self, player: &Player) {
+        if crate::plugin::api::events::small::Small::TrackEntity.is_wanted() {
+            self.refused().remove(&player.gameprofile.id);
+        }
         if !self
             .seen_by
             .read()
@@ -996,7 +1030,18 @@ impl TrackedEntity {
                 self.bedrock_watchers.fetch_sub(1, Relaxed);
             }
             self.remove_pairing(player);
+            self.tell(
+                crate::plugin::api::events::small::Small::UntrackEntity,
+                player,
+            );
         }
+    }
+
+    /// A plugin doesn't want the player to see this entity, which the client got a tick ago.
+    fn refuse(&self, player: &Player) {
+        self.refused().insert(player.gameprofile.id);
+        self.forget_player(player);
+        self.remove_pairing(player);
     }
 
     /// Forgets the player as a viewer without a removal packet; the client already dropped it.
@@ -1157,6 +1202,27 @@ impl TrackedEntity {
 
 pub struct EntityTracker {
     pub entity_map: DashMap<i32, Arc<TrackedEntity>>,
+}
+
+impl EntityTracker {
+    /// Takes over what plugins said to news about tracking.
+    pub(crate) fn heed(
+        &self,
+        answer: &crate::plugin::api::events::small::SmallEvent,
+        world: &World,
+    ) {
+        if answer.kind == crate::plugin::api::events::small::Small::TrackEntity
+            && answer.cancelled
+            && let (Some(player), Some(entity)) = (answer.entity, answer.other)
+            && let Some(player) = world.get_player_by_id(player)
+            && let Some(tracked) = self
+                .entity_map
+                .get(&entity)
+                .map(|entry| entry.value().clone())
+        {
+            tracked.refuse(&player);
+        }
+    }
 }
 
 impl Default for EntityTracker {

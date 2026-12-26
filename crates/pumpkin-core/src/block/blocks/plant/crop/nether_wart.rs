@@ -74,7 +74,8 @@ impl CropBlockBase for NetherWartBlock {
         let (block, state) = world.get_block_and_state_id(pos);
         let age = self.get_age(state, block);
         if age < self.max_age() && rand::rng().random_range(0..10) == 0 {
-            world.set_block_state(
+            world.grow_block(
+                None,
                 pos,
                 self.state_with_age(block, state, age + 1),
                 BlockFlags::NOTIFY_LISTENERS,

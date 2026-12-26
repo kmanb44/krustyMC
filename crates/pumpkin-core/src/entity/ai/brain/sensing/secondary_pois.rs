@@ -25,7 +25,8 @@ impl Sensor for SecondaryPoiSensor {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .profession_enum();
         let secondary_poi = profession.secondary_poi();
-        let Some(dimension) = Dimension::from_name(tick.world.dimension.minecraft_name) else {
+        let Some(dimension) = crate::world::dimension_by_name(tick.world.dimension.minecraft_name)
+        else {
             return;
         };
         let center = tick.mob.get_entity().block_pos.load();

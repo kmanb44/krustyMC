@@ -110,14 +110,6 @@ impl ArrowEntity {
         let mut owner_pos = shooter.pos.load();
         owner_pos.y = owner_pos.y + f64::from(shooter.entity_dimension.load().eye_height) - 0.1;
         entity.set_pos(owner_pos);
-        let launch_event =
-            crate::plugin::api::events::entity::projectile_launch::ProjectileLaunchEvent::new(
-                entity.entity_id,
-                Some(shooter.entity_id),
-            );
-        if let Some(server) = entity.world.load().server.upgrade() {
-            server.plugin_manager.fire_blocking(&server, launch_event);
-        }
 
         Self {
             entity,
@@ -532,23 +524,6 @@ impl EntityBase for ArrowEntity {
     }
 
     fn on_hit(&self, hit: ProjectileHit) {
-        let (hit_pos, hit_entity) = match hit {
-            ProjectileHit::Block { hit_pos, .. } => (hit_pos, None),
-            ProjectileHit::Entity {
-                ref entity,
-                hit_pos,
-                ..
-            } => (hit_pos, Some(entity.get_entity().entity_id)),
-        };
-        let hit_event = crate::plugin::api::events::entity::projectile_hit::ProjectileHitEvent::new(
-            self.entity.entity_id,
-            hit_pos,
-            hit_entity,
-        );
-        if let Some(server) = self.entity.world.load().server.upgrade() {
-            server.plugin_manager.fire_blocking(&server, hit_event);
-        }
-
         match hit {
             ProjectileHit::Block { pos, .. } => self.on_hit_block(&pos),
             ProjectileHit::Entity {
@@ -680,7 +655,10 @@ impl ArrowEntity {
         let target_entity = target.get_entity();
         let fire_ticks = target_entity.fire_ticks.load(Ordering::Relaxed);
         if self.is_on_fire() {
-            target_entity.set_on_fire_for(Self::IGNITE_SECONDS);
+            target_entity.ignite(
+                Self::IGNITE_SECONDS,
+                Some(crate::entity::Igniter::Entity(self.get_entity().entity_id)),
+            );
         }
 
         let owner = self.owner.get(&world);
@@ -762,16 +740,20 @@ impl ArrowEntity {
         let world = living.entity.world.load();
         let owner = self.owner.get(&world);
         let source: &dyn EntityBase = owner.as_deref().unwrap_or(self);
-        crate::item::potion::PotionContents::apply_effects_to(
-            living,
-            crate::item::potion::PotionContents::read_potion_effects(&item_stack),
-            scale,
-            crate::item::potion::PotionApplicationSource::Arrow,
-            None,
-            Some(source),
-        );
+        crate::entity::effect::because("ARROW", || {
+            crate::item::potion::PotionContents::apply_effects_to(
+                living,
+                crate::item::potion::PotionContents::read_potion_effects(&item_stack),
+                scale,
+                crate::item::potion::PotionApplicationSource::Arrow,
+                None,
+                Some(source),
+            )
+        });
         if self.entity.entity_type.id == EntityType::SPECTRAL_ARROW.id {
-            living.add_effect_with_source(Self::spectral_glowing_effect(), Some(source));
+            crate::entity::effect::because("ARROW", || {
+                living.add_effect_with_source(Self::spectral_glowing_effect(), Some(source))
+            });
         }
     }
 

@@ -431,12 +431,14 @@ impl ToFromWasmEvent for TabCompleteEvent {
         }
     }
 
-    fn from_wasm_event(data: Self::Wit, _state: &mut PluginHostState) -> Self {
-        Self {
-            buffer: data.buffer,
-            completions: data.completions,
-            cancelled: data.cancelled,
-        }
+    fn apply_wasm_event(&mut self, data: Self::Wit, _state: &mut PluginHostState) {
+        self.buffer = data.buffer;
+        self.completions = data.completions;
+        self.cancelled = data.cancelled;
+    }
+
+    fn from_wasm_event(_event: Self::Wit, _state: &mut PluginHostState) -> Self {
+        panic!("TabCompleteEvent comes from the server")
     }
 }
 

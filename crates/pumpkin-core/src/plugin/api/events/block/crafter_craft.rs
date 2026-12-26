@@ -12,15 +12,24 @@ pub struct CrafterCraftEvent {
     pub block_pos: BlockPos,
     pub world: Arc<World>,
     pub result: ItemStack,
+
+    /// What is in its nine slots.
+    pub contents: Vec<ItemStack>,
 }
 
 impl CrafterCraftEvent {
     #[must_use]
-    pub const fn new(block_pos: BlockPos, world: Arc<World>, result: ItemStack) -> Self {
+    pub const fn new(
+        block_pos: BlockPos,
+        world: Arc<World>,
+        result: ItemStack,
+        contents: Vec<ItemStack>,
+    ) -> Self {
         Self {
             block_pos,
             world,
             result,
+            contents,
             cancelled: false,
         }
     }

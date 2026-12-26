@@ -48,6 +48,9 @@ impl BlockBehaviour for TripwireBlock {
         {
             return;
         }
+        if !args.world.may_step(args.entity, args.position) {
+            return;
+        }
         props.powered = true;
 
         let state_id = props.to_state_id(args.block);

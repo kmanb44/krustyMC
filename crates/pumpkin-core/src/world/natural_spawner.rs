@@ -60,6 +60,55 @@ impl Clone for MobCounts {
     }
 }
 
+/// What plugins set for natural spawning in one world.
+pub struct SpawnSettings {
+    /// By category id; below zero is the vanilla value.
+    limits: [AtomicI32; 8],
+    intervals: [AtomicI32; 8],
+    pub monsters: std::sync::atomic::AtomicBool,
+    pub animals: std::sync::atomic::AtomicBool,
+}
+
+impl Default for SpawnSettings {
+    fn default() -> Self {
+        Self {
+            limits: std::array::from_fn(|_| AtomicI32::new(-1)),
+            intervals: std::array::from_fn(|_| AtomicI32::new(-1)),
+            monsters: true.into(),
+            animals: true.into(),
+        }
+    }
+}
+
+impl SpawnSettings {
+    pub fn set_limit(&self, category: &MobCategory, limit: i32) {
+        self.limits[category.id].store(limit, Relaxed);
+    }
+
+    /// Ticks between attempts; zero is never.
+    pub fn set_interval(&self, category: &MobCategory, ticks: i32) {
+        self.intervals[category.id].store(ticks, Relaxed);
+    }
+
+    #[must_use]
+    pub fn limit(&self, category: &MobCategory) -> i32 {
+        match self.limits[category.id].load(Relaxed) {
+            limit if limit >= 0 => limit,
+            _ => category.max,
+        }
+    }
+
+    #[must_use]
+    pub fn is_due(&self, category: &MobCategory, world_age: i64) -> bool {
+        let interval = match self.intervals[category.id].load(Relaxed) {
+            interval if interval >= 0 => interval,
+            _ if category.is_persistent => 400,
+            _ => 1,
+        };
+        interval != 0 && world_age % i64::from(interval) == 0
+    }
+}
+
 impl MobCounts {
     #[inline]
     pub fn add(&self, category: &'static MobCategory) {
@@ -72,8 +121,8 @@ impl MobCounts {
     }
 
     #[inline]
-    pub fn can_spawn(&self, category: &'static MobCategory) -> bool {
-        self.0[category.id].load(Relaxed) < category.max
+    pub fn can_spawn(&self, category: &'static MobCategory, limit: i32) -> bool {
+        self.0[category.id].load(Relaxed) < limit
     }
 }
 
@@ -250,7 +299,7 @@ impl LocalMobCapCalculator {
         let players = self.get_players_near(world, chunk_pos);
         for &player in players.iter() {
             if let Some(count) = self.player_mob_counts.get(&player) {
-                if count.can_spawn(category) {
+                if count.can_spawn(category, world.spawn_settings.limit(category)) {
                     return true;
                 }
             } else {
@@ -472,9 +521,13 @@ impl SpawnState {
     }
 
     #[inline]
-    pub fn can_spawn_for_category_global(&self, category: &'static MobCategory) -> bool {
+    pub fn can_spawn_for_category_global(
+        &self,
+        world: &World,
+        category: &'static MobCategory,
+    ) -> bool {
         self.mob_category_counts.0[category.id].load(Relaxed)
-            < category.max * self.spawnable_chunk_count / MAGIC_NUMBER
+            < world.spawn_settings.limit(category) * self.spawnable_chunk_count / MAGIC_NUMBER
     }
 
     pub fn can_spawn_for_category_local(
@@ -507,28 +560,30 @@ impl SpawnState {
 
 #[must_use]
 pub fn get_filtered_spawning_categories(
+    world: &World,
     state: &SpawnState,
     spawn_friendlies: bool,
     spawn_enemies: bool,
-    spawn_passives: bool,
 ) -> Vec<&'static MobCategory> {
+    let settings = &world.spawn_settings;
+    let world_age = world.get_world_age();
     let mut ret = Vec::with_capacity(MobCategory::SPAWNING_CATEGORIES.len());
     for category in MobCategory::SPAWNING_CATEGORIES {
         let is_type_allowed = if category.is_friendly {
-            spawn_friendlies
+            spawn_friendlies && settings.animals.load(Relaxed)
         } else {
-            spawn_enemies
+            spawn_enemies && settings.monsters.load(Relaxed)
         };
 
         if !is_type_allowed {
             continue;
         }
 
-        if category.is_persistent && !spawn_passives {
+        if !settings.is_due(category, world_age) {
             continue;
         }
 
-        if state.can_spawn_for_category_global(category) {
+        if state.can_spawn_for_category_global(world, category) {
             ret.push(category);
         }
     }
@@ -921,7 +976,7 @@ pub fn spawn_category_for_position(
                             .get_mob()
                             .is_some_and(|mob| mob.is_max_group_size_reached(group_size));
                         entity.init_data_tracker();
-                        world.spawn_entity_non_save(entity);
+                        world.spawn_creature(entity, crate::plugin::api::events::entity::creature_spawn::CreatureSpawnReason::Natural, None);
                         if cluster_size >= entity_type.limit_per_chunk {
                             return;
                         }
@@ -1517,5 +1572,26 @@ mod tests {
         .expect("swamp hut creature");
         assert_eq!(hut_creatures.len(), 1);
         assert_eq!(hut_creatures[0].r#type, "minecraft:cat");
+    }
+}
+
+#[cfg(test)]
+mod settings_tests {
+    use pumpkin_data::entity::MobCategory;
+
+    #[test]
+    fn plugins_change_spawn_limits_and_intervals() {
+        let settings = super::SpawnSettings::default();
+        let (monster, creature) = (&MobCategory::MONSTER, &MobCategory::CREATURE);
+        assert_eq!(settings.limit(monster), monster.max);
+        assert!(settings.is_due(monster, 7) && !settings.is_due(creature, 7));
+        assert!(settings.is_due(creature, 800));
+        settings.set_limit(monster, 0);
+        settings.set_interval(monster, 0);
+        settings.set_interval(creature, 7);
+        assert_eq!(settings.limit(monster), 0);
+        assert!(!settings.is_due(monster, 0) && settings.is_due(creature, 7));
+        settings.set_limit(monster, -1);
+        assert_eq!(settings.limit(monster), monster.max);
     }
 }

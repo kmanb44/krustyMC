@@ -204,14 +204,16 @@ impl BeaconBlockEntity {
             );
 
             if let Some(effect) = primary_effect {
-                player.add_effect(pumpkin_data::potion::Effect {
-                    effect_type: effect,
-                    duration: duration_ticks,
-                    amplifier: base_amp as u8,
-                    ambient: true,
-                    show_particles: true,
-                    show_icon: true,
-                    blend: false,
+                crate::entity::effect::because("BEACON", || {
+                    player.add_effect(pumpkin_data::potion::Effect {
+                        effect_type: effect,
+                        duration: duration_ticks,
+                        amplifier: base_amp as u8,
+                        ambient: true,
+                        show_particles: true,
+                        show_icon: true,
+                        blend: false,
+                    })
                 });
             }
 
@@ -219,14 +221,16 @@ impl BeaconBlockEntity {
                 && primary_id != secondary_id
                 && let Some(effect) = secondary_effect
             {
-                player.add_effect(pumpkin_data::potion::Effect {
-                    effect_type: effect,
-                    duration: duration_ticks,
-                    amplifier: 0,
-                    ambient: true,
-                    show_particles: true,
-                    show_icon: true,
-                    blend: false,
+                crate::entity::effect::because("BEACON", || {
+                    player.add_effect(pumpkin_data::potion::Effect {
+                        effect_type: effect,
+                        duration: duration_ticks,
+                        amplifier: 0,
+                        ambient: true,
+                        show_particles: true,
+                        show_icon: true,
+                        blend: false,
+                    })
                 });
             }
         }
@@ -345,7 +349,13 @@ impl BlockEntity for BeaconBlockEntity {
         // Check properties every 80 ticks matching Java
         if world.get_time_of_day() % 80 == 0 {
             let levels = self.update_base(world);
-            self.levels.store(levels, Ordering::Relaxed);
+            let before = self.levels.swap(levels, Ordering::Relaxed);
+            if (before > 0) != (levels > 0) {
+                crate::plugin::api::events::small::Small::BeaconPower.ask(world, |event| {
+                    event.block_pos = self.position;
+                    event.flag = levels > 0;
+                });
+            }
 
             if levels > 0 {
                 self.apply_effects(world, levels);

@@ -32,6 +32,7 @@ use std::sync::Mutex;
 /// Bridges the screen handler back into the world: page changes emit the
 /// vanilla redstone pulse and taking the book clears `has_book`.
 struct LecternPageController {
+    player: i32,
     world: Arc<World>,
     position: BlockPos,
     inventory: Arc<dyn Inventory>,
@@ -55,9 +56,23 @@ impl LecternController for LecternPageController {
         };
         let page_count = entity.page_count();
         let page = page.clamp(0, (page_count - 1).max(0));
-        if page == entity.page.load(Ordering::Relaxed) as i32 {
+        let before = entity.page.load(Ordering::Relaxed) as i32;
+        if page == before {
             return;
         }
+        // shortcut: Paper doesn't ask when a client jumps straight to a page, this does.
+        let page =
+            match crate::plugin::api::events::small::Small::LecternPage.ask(&self.world, |event| {
+                event.entity = Some(self.player);
+                event.block_pos = self.position;
+                event.item = self.inventory.get_stack(0);
+                event.value = before;
+                event.second_value = page;
+            }) {
+                Some(event) if event.cancelled => return,
+                Some(event) => event.second_value.clamp(0, (page_count - 1).max(0)),
+                None => page,
+            };
         entity.page.store(page as usize, Ordering::Relaxed);
         entity.mark_dirty();
         LecternBlock::pulse(&self.world, &self.position);
@@ -221,6 +236,7 @@ impl BlockBehaviour for LecternBlock {
         let inventory = lectern.book_inventory();
 
         let controller = Arc::new(LecternPageController {
+            player: args.player.entity_id(),
             world: args.world.clone(),
             position: *args.position,
             inventory: inventory.clone(),
@@ -252,8 +268,18 @@ impl BlockBehaviour for LecternBlock {
             return BlockActionResult::PassToDefaultBlockAction;
         };
 
+        let asked =
+            crate::plugin::api::events::small::Small::InsertLecternBook.ask(args.world, |event| {
+                event.entity = Some(args.player.entity_id());
+                event.block_pos = *args.position;
+                event.item = item_stack.copy_with_count(1);
+            });
+        if asked.as_ref().is_some_and(|event| event.cancelled) {
+            args.player.sync_inventory_to_client();
+            return BlockActionResult::Consume;
+        }
         let book = item_stack.split_unless_creative(args.player.gamemode.load(), 1);
-        lectern.set_stack(0, book);
+        lectern.set_stack(0, asked.map_or(book, |event| event.item));
 
         Self::set_has_book(args.world, args.position, true);
         args.world

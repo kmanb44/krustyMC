@@ -16,6 +16,9 @@ pub struct PlayerStatisticIncrementEvent {
 
     /// The amount incremented.
     pub amount: i32,
+
+    /// The value before.
+    pub previous: i32,
 }
 
 impl PlayerEvent for PlayerStatisticIncrementEvent {

@@ -565,18 +565,20 @@ impl Mob for BeeEntity {
                 _ => 0,
             };
             if seconds > 0 {
-                target.add_effect_with_source(
-                    Effect {
-                        effect_type: &StatusEffect::POISON,
-                        duration: seconds * 20,
-                        amplifier: 0,
-                        ambient: false,
-                        show_particles: true,
-                        show_icon: true,
-                        blend: false,
-                    },
-                    Some(self),
-                );
+                crate::entity::effect::because("ATTACK", || {
+                    target.add_effect_with_source(
+                        Effect {
+                            effect_type: &StatusEffect::POISON,
+                            duration: seconds * 20,
+                            amplifier: 0,
+                            ambient: false,
+                            show_particles: true,
+                            show_icon: true,
+                            blend: false,
+                        },
+                        Some(self),
+                    )
+                });
             }
         }
         self.set_has_stung(true);
@@ -614,7 +616,9 @@ impl Mob for BeeEntity {
             && let Some(effect) = effect
         {
             item_stack.decrement_unless_creative(player.gamemode.load(), 1);
-            self.mob_entity.living_entity.add_effect(effect);
+            crate::entity::effect::because("ATTACK", || {
+                self.mob_entity.living_entity.add_effect(effect)
+            });
             return true;
         }
         self.animal_interact(player, item_stack)

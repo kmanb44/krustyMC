@@ -1,5 +1,6 @@
 use pumpkin_data::item_stack::ItemStack;
 use pumpkin_macros::{Event, cancellable};
+use pumpkin_util::math::position::BlockPos;
 use std::sync::Arc;
 
 use crate::entity::player::Player;
@@ -25,6 +26,9 @@ pub struct PrepareItemEnchantEvent {
 
     /// The bookshelf count surrounding the enchanting table.
     pub bookshelf_count: i32,
+
+    /// Where the enchanting table is.
+    pub table: Option<BlockPos>,
 }
 
 impl PrepareItemEnchantEvent {
@@ -36,6 +40,7 @@ impl PrepareItemEnchantEvent {
         enchantment_id: [i32; 3],
         enchantment_level: [i32; 3],
         bookshelf_count: i32,
+        table: Option<BlockPos>,
     ) -> Self {
         Self {
             player,
@@ -44,6 +49,7 @@ impl PrepareItemEnchantEvent {
             enchantment_id,
             enchantment_level,
             bookshelf_count,
+            table,
             cancelled: false,
         }
     }

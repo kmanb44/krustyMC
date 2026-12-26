@@ -75,6 +75,16 @@ pub trait CommandSource: Clone + Send + Sync + 'static {
         self.send_message(error);
     }
 
+    /// Whether somebody wants to change what the sender is told when a command fails.
+    fn asks_about_errors(&self) -> bool {
+        false
+    }
+
+    /// What the sender is told instead of `message`; `None` is nothing.
+    fn ask_about_error(&self, _command: &str, message: TextComponent) -> Option<TextComponent> {
+        Some(message)
+    }
+
     /// Invokes callbacks for the command's return value.
     fn call_result(&self, _result: ReturnValue) {}
 
@@ -157,6 +167,14 @@ impl<S: CommandSource> CommandSource for Arc<S> {
 
     fn send_error(&self, error: TextComponent) {
         (**self).send_error(error);
+    }
+
+    fn asks_about_errors(&self) -> bool {
+        (**self).asks_about_errors()
+    }
+
+    fn ask_about_error(&self, command: &str, message: TextComponent) -> Option<TextComponent> {
+        (**self).ask_about_error(command, message)
     }
 
     fn has_permission(&self, permission: &str) -> bool {

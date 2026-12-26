@@ -3,9 +3,11 @@ use std::sync::{Arc, Mutex};
 
 use crate::entity::player::Player;
 use crate::entity::{Entity, EntityBase, living::LivingEntity};
+use crate::server::Server;
 use crossbeam::atomic::AtomicCell;
 use pumpkin_data::BlockDirection;
 use pumpkin_data::damage::DamageType;
+use pumpkin_data::data_component_impl::MapIdImpl;
 use pumpkin_data::entity::EntityType;
 use pumpkin_data::item::Item;
 use pumpkin_data::item_stack::ItemStack;
@@ -283,7 +285,56 @@ impl ItemFrameEntity {
     }
 }
 
+impl ItemFrameEntity {
+    /// Upstream #5089: sends the framed map to every player in the world who lacks its colors.
+    fn send_map(&self, server: &Server) {
+        let map_id = self
+            .item_stack
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get_data_component::<MapIdImpl>()
+            .map(|map| map.id);
+        let Some((map_id, map)) =
+            map_id.and_then(|id| server.map_manager.get_map(id).map(|map| (id, map)))
+        else {
+            return;
+        };
+        let mut map = map
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        for player in self.entity.world.load().players.load().iter() {
+            if !map.synced_players.contains(&player.entity_id()) {
+                map.send_to(map_id, player, Vec::new());
+            }
+        }
+    }
+
+    /// What plugins make of a player's change to the frame: the item, or `None` when they forbid it.
+    fn change(&self, player: &Player, item: ItemStack, action: &str) -> Option<ItemStack> {
+        let Some(event) = crate::plugin::api::events::small::Small::ItemFrame.ask(
+            &self.entity.world.load(),
+            |event| {
+                event.entity = Some(player.entity_id());
+                event.other = Some(self.entity.entity_id);
+                event.item = item.clone();
+                event.text = action.to_string();
+            },
+        ) else {
+            return Some(item);
+        };
+        (!event.cancelled).then_some(event.item)
+    }
+}
+
 impl EntityBase for ItemFrameEntity {
+    fn tick(&self, caller: &dyn EntityBase, server: &Server) {
+        self.entity.tick(caller, server);
+        // Vanilla `ServerEntity.sendChanges` looks at framed maps every 10 ticks.
+        if self.entity.tick_count.load(Ordering::Relaxed) % 10 == 0 {
+            self.send_map(server);
+        }
+    }
+
     fn can_hit(&self) -> bool {
         true
     }
@@ -395,6 +446,9 @@ impl EntityBase for ItemFrameEntity {
         let has_held_item = !item_stack.is_empty();
 
         if frame_has_item {
+            if self.change(player, self.get_item(), "ROTATE").is_none() {
+                return true;
+            }
             let new_rot = self.get_rotation() + 1;
             self.set_rotation(new_rot, true);
             self.entity.play_sound(self.get_rotate_item_sound());
@@ -402,6 +456,10 @@ impl EntityBase for ItemFrameEntity {
         } else if has_held_item && !self.entity.removed.load(Ordering::Relaxed) {
             let mut new_stack = item_stack.clone();
             new_stack.item_count = 1;
+            let Some(new_stack) = self.change(player, new_stack, "PLACE") else {
+                player.sync_inventory_to_client();
+                return true;
+            };
             self.set_item(new_stack, true);
 
             if !player.is_creative() {
@@ -416,7 +474,7 @@ impl EntityBase for ItemFrameEntity {
     fn damage_with_context(
         &self,
         _caller: &dyn EntityBase,
-        _amount: f32,
+        amount: f32,
         damage_type: DamageType,
         _position: Option<Vector3<f64>>,
         source: Option<&dyn EntityBase>,
@@ -435,6 +493,9 @@ impl EntityBase for ItemFrameEntity {
             if !bypasses_invuln && !is_creative_player {
                 return false;
             }
+            if !super::hanging_break_allowed(&self.entity, source) {
+                return false;
+            }
             self.drop_item(source, true);
             self.entity.remove();
             return true;
@@ -445,9 +506,21 @@ impl EntityBase for ItemFrameEntity {
             damage_type == DamageType::EXPLOSION || damage_type == DamageType::PLAYER_EXPLOSION;
 
         if !is_explosion && has_item {
+            if !super::damage_allowed(&self.entity, amount, damage_type, source) {
+                return false;
+            }
+            // shortcut: a plugin can keep the item in, not swap the one that comes out
+            if let Some(player) = source.and_then(|by| by.cast_any().downcast_ref::<Player>())
+                && self.change(player, self.get_item(), "REMOVE").is_none()
+            {
+                return false;
+            }
             self.drop_item(source, false);
             self.entity.play_sound(self.get_remove_item_sound());
         } else {
+            if !super::hanging_break_allowed(&self.entity, source) {
+                return false;
+            }
             self.drop_item(source, true);
             self.entity.play_sound(self.get_break_sound());
             self.entity.remove();
@@ -457,5 +530,47 @@ impl EntityBase for ItemFrameEntity {
 
     fn cast_any(&self) -> &dyn std::any::Any {
         self
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_framed_map_is_sent_to_every_player_and_again_when_it_changes()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use crate::entity::ai::test_support;
+        use pumpkin_data::dimension::Dimension;
+
+        let folder = tempfile::tempdir()?;
+        let server = test_support::server(&folder).await?;
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let (one, _one) = test_support::java_sound_recipient(&server, &world, "MapOne")?;
+        let (two, _two) = test_support::java_sound_recipient(&server, &world, "MapTwo")?;
+        let map = server
+            .map_manager
+            .create_map(1, Dimension::OVERWORLD, 0, 0, 0);
+        let frame = ItemFrameEntity::new(Entity::new(
+            world.clone(),
+            Vector3::new(0.5, 64.0, 0.5),
+            &EntityType::ITEM_FRAME,
+        ));
+        let synced = || map.lock().map(|map| map.synced_players.clone());
+        frame.send_map(&server);
+        assert!(synced().map_err(|_| "map lock")?.is_empty());
+
+        let mut stack = ItemStack::new(1, &Item::FILLED_MAP);
+        stack.set_data_component(MapIdImpl { id: 1 });
+        frame.set_item(stack, false);
+        frame.send_map(&server);
+        assert_eq!(
+            synced().map_err(|_| "map lock")?,
+            std::collections::HashSet::from([one.entity_id(), two.entity_id()])
+        );
+        map.lock().map_err(|_| "map lock")?.set_color(3, 4, 9);
+        assert!(synced().map_err(|_| "map lock")?.is_empty());
+        world.level.shutdown().await;
+        Ok(())
     }
 }

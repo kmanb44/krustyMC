@@ -814,6 +814,9 @@ impl EntityBase for ItemDisplayEntity {
             _ => "none",
         };
         nbt.put_string("item_display", display_mode_str.to_string());
+        if let Some(item) = self.get_item().to_nbt() {
+            nbt.put_compound("item", item);
+        }
     }
 
     fn read_custom_nbt(&self, nbt: &NbtCompound) {
@@ -831,6 +834,12 @@ impl EntityBase for ItemDisplayEntity {
                 _ => 0,
             };
             self.item_display.store(mode, Ordering::Relaxed);
+        }
+        if let Some(item) = nbt
+            .get_compound("item")
+            .and_then(ItemStack::read_item_stack)
+        {
+            self.set_item(item);
         }
     }
 
@@ -1051,15 +1060,18 @@ impl TextDisplayEntity {
 impl EntityBase for TextDisplayEntity {
     fn write_custom_nbt(&self, nbt: &mut NbtCompound) {
         self.display.write_display_nbt(nbt);
-        let text_json_res = pumpkin_util::serde_json::to_string(
-            &*self
-                .text
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner),
-        );
-        if let Ok(text_json) = text_json_res {
-            nbt.put_string("text", text_json);
+        let mut text = self
+            .text
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .to_nbt_tag_for_version(&pumpkin_util::version::JavaMinecraftVersion::V_26_4);
+        // As a compound: a plain string would read back as JSON when it looks like it.
+        if let NbtTag::String(plain) = &text {
+            let mut literal = NbtCompound::new();
+            literal.put_string("text", plain.to_string());
+            text = NbtTag::Compound(literal);
         }
+        nbt.put("text", text);
         nbt.put_int("line_width", self.line_width.load(Ordering::Relaxed));
         nbt.put_int("background", self.background.load(Ordering::Relaxed));
         nbt.put_byte("text_opacity", self.text_opacity.load(Ordering::Relaxed));
@@ -1080,9 +1092,12 @@ impl EntityBase for TextDisplayEntity {
 
     fn read_custom_nbt(&self, nbt: &NbtCompound) {
         self.display.read_display_nbt(nbt);
-        if let Some(text_json) = nbt.get_string("text")
-            && let Ok(component) = pumpkin_util::serde_json::from_str(text_json)
-        {
+        if let Some(tag) = nbt.get("text") {
+            // Older saves of ours hold the text as JSON in a string.
+            let component = nbt
+                .get_string("text")
+                .and_then(|json| pumpkin_util::serde_json::from_str(json).ok())
+                .unwrap_or_else(|| TextComponent::from_nbt(tag));
             *self
                 .text
                 .lock()

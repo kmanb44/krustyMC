@@ -31,7 +31,7 @@ impl BlockEntity for VaultBlockEntity {
             config: Mutex::new(nbt.get_compound("config").cloned()),
             server_data: Mutex::new(nbt.get_compound("server_data").cloned()),
             shared_data: Mutex::new(nbt.get_compound("shared_data").cloned()),
-            rewarded_players: Mutex::new(FxHashSet::default()),
+            rewarded_players: Mutex::new(read_rewarded(nbt)),
         }
     }
 
@@ -41,11 +41,31 @@ impl BlockEntity for VaultBlockEntity {
         {
             nbt.put_compound("config", cfg.clone());
         }
-        if let Ok(data) = self.server_data.lock()
-            && let Some(data) = data.as_ref()
-        {
-            nbt.put_compound("server_data", data.clone());
-        }
+        // Thunder Aces: rewarded players live in vanilla's `server_data.rewarded_players` (UUID int arrays);
+        // they were never saved, so every restart let everyone loot every vault again.
+        let mut data = self
+            .server_data
+            .lock()
+            .ok()
+            .and_then(|d| d.clone())
+            .unwrap_or_default();
+        let rewarded: Vec<pumpkin_nbt::tag::NbtTag> = self
+            .rewarded_players
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .iter()
+            .map(|uuid| {
+                let (a, b) = uuid.as_u64_pair();
+                pumpkin_nbt::tag::NbtTag::IntArray(vec![
+                    (a >> 32) as i32,
+                    a as i32,
+                    (b >> 32) as i32,
+                    b as i32,
+                ])
+            })
+            .collect();
+        data.put_list("rewarded_players", rewarded);
+        nbt.put_compound("server_data", data);
         if let Ok(shared) = self.shared_data.lock()
             && let Some(shared) = shared.as_ref()
         {
@@ -65,6 +85,43 @@ impl BlockEntity for VaultBlockEntity {
 
     fn as_any(&self) -> &dyn std::any::Any {
         self
+    }
+}
+
+fn read_rewarded(nbt: &NbtCompound) -> FxHashSet<Uuid> {
+    let mut set = FxHashSet::default();
+    if let Some(list) = nbt
+        .get_compound("server_data")
+        .and_then(|d| d.get_list("rewarded_players"))
+    {
+        for tag in list {
+            if let pumpkin_nbt::tag::NbtTag::IntArray(v) = tag
+                && let [a, b, c, d] = v[..]
+            {
+                let hi = (u64::from(a as u32) << 32) | u64::from(b as u32);
+                let lo = (u64::from(c as u32) << 32) | u64::from(d as u32);
+                set.insert(Uuid::from_u64_pair(hi, lo));
+            }
+        }
+    }
+    set
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rewarded_players_survive_save() {
+        let pos = BlockPos::new(1, 2, 3);
+        let vault = VaultBlockEntity::new(pos);
+        let id = Uuid::from_u128(0x1234_5678_9abc_def0_0fed_cba9_8765_4321);
+        vault.mark_rewarded(id);
+        let mut nbt = NbtCompound::new();
+        vault.write_nbt(&mut nbt);
+        let loaded = VaultBlockEntity::from_nbt(&nbt, pos);
+        assert!(loaded.has_rewarded(&id));
+        assert!(!loaded.has_rewarded(&Uuid::nil()));
     }
 }
 

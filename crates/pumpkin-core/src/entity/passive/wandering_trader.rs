@@ -14,7 +14,7 @@ use pumpkin_data::villager::{
     TRADES_WANDERING_TRADER_UNCOMMON, VillagerTrade,
 };
 use pumpkin_inventory::SimpleInventory;
-use pumpkin_inventory::merchant::merchant_screen_handler::MerchantScreenHandler;
+use pumpkin_inventory::merchant::merchant_screen_handler::{MerchantScreenHandler, TradeTerms};
 use pumpkin_inventory::screen_handler::{
     InventoryPlayer, ScreenHandlerFactory, SharedScreenHandler,
 };
@@ -504,7 +504,13 @@ impl WanderingTraderEntity {
                 < range * range
     }
 
-    fn complete_trade(&self, offer_index: usize, world: &Arc<World>, player_uuid: Uuid) {
+    fn complete_trade(
+        &self,
+        offer_index: usize,
+        world: &Arc<World>,
+        player_uuid: Uuid,
+        terms: Option<TradeTerms>,
+    ) {
         let (reward_exp, reward_amount) = {
             let mut offers = self
                 .offers
@@ -513,9 +519,10 @@ impl WanderingTraderEntity {
             let Some(offer) = offers.get_mut(offer_index) else {
                 return;
             };
-            offer.uses += 1;
+            offer.uses += i32::from(terms.is_none_or(|terms| terms.count_use));
+            let reward_exp = terms.map_or(offer.reward_exp, |terms| terms.reward_exp);
             let reward_xp = rand::rng().random_range(3..=6);
-            (offer.reward_exp, reward_xp)
+            (reward_exp, reward_xp)
         };
 
         self.mob_entity
@@ -563,6 +570,7 @@ impl ScreenHandlerFactory for WanderingTraderEntity {
             offers,
         );
 
+        handler.merchant = Some(self.get_entity().entity_id);
         self.is_trading.store(true, Ordering::Relaxed);
         *self
             .trading_player
@@ -605,11 +613,11 @@ impl ScreenHandlerFactory for WanderingTraderEntity {
         }));
 
         let trade_weak = self_weak;
-        handler.on_trade = Some(Box::new(move |offer_index| {
+        handler.on_trade = Some(Box::new(move |offer_index, terms| {
             let trade_weak = trade_weak.clone();
             let world = world.clone();
             if let Some(trader) = trade_weak.upgrade() {
-                trader.complete_trade(offer_index, &world, player_uuid);
+                trader.complete_trade(offer_index, &world, player_uuid, terms);
             }
         }));
 

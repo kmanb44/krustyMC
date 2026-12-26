@@ -38,6 +38,20 @@ impl BlockBehaviour for EndGatewayBlock {
         if let Some(destination) = end_gateway.get_portal_position(args.world, *args.position) {
             let yaw = entity.yaw.load();
             let pitch = entity.pitch.load();
+            if args.entity.get_player().is_some()
+                && crate::plugin::api::events::small::Small::EndGateway.is_refused(
+                    args.world,
+                    |event| {
+                        event.entity = Some(entity.entity_id);
+                        event.block_pos = *args.position;
+                        event.number = destination.x;
+                        event.second_number = destination.z;
+                        event.name = destination.y.to_string();
+                    },
+                )
+            {
+                return;
+            }
             args.entity
                 .teleport(destination, Some(yaw), Some(pitch), args.world.clone());
         }

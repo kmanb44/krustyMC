@@ -265,7 +265,7 @@ impl AbstractMinecart {
             return false;
         }
         // Vanilla refuses a mount that would make a riding loop.
-        if entity.rides_through(rider.entity_id) {
+        if entity.rides_through(rider.entity_id) || !entity.may_collide(rider) {
             return false;
         }
         let Some(vehicle) = world.get_entity_by_id(entity.entity_id) else {

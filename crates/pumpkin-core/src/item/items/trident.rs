@@ -63,18 +63,6 @@ impl TridentItem {
     ) {
         let world = player.world();
         let thrown_stack = stack.copy_with_count(1);
-        if !is_creative {
-            stack.decrement(1);
-            let remaining_stack = if stack.is_empty() {
-                ItemStack::EMPTY.clone()
-            } else {
-                stack
-            };
-            player
-                .inventory()
-                .set_slot(slot_index, remaining_stack.clone());
-            player.sync_hand_slot(slot_index, remaining_stack);
-        }
 
         let (yaw, pitch) = player.rotation();
         let entity = Entity::new(world.clone(), player.position(), &EntityType::TRIDENT);
@@ -95,8 +83,22 @@ impl TridentItem {
         );
         let trident_pos = trident.get_entity().pos.load();
         let trident_arc = Arc::new(trident);
-        world.spawn_entity(trident_arc.clone());
+        let Some(consume) = super::launch(player, &stack, trident_arc.clone()) else {
+            return;
+        };
         trident_arc.apply_on_projectile_spawned(&thrown_stack);
+        if consume && !is_creative {
+            stack.decrement(1);
+            let remaining_stack = if stack.is_empty() {
+                ItemStack::EMPTY.clone()
+            } else {
+                stack
+            };
+            player
+                .inventory()
+                .set_slot(slot_index, remaining_stack.clone());
+            player.sync_hand_slot(slot_index, remaining_stack);
+        }
 
         world.play_sound_raw(sound as u16, SoundCategory::Players, &trident_pos, 1.0, 1.0);
     }
@@ -224,6 +226,7 @@ impl ItemBehaviour for TridentItem {
                 crate::plugin::api::events::player::player_riptide::PlayerRiptideEvent {
                     player: player_arc,
                     item_name: "trident".to_string(),
+                    item: Some(player.inventory().get_stack_in_hand(hand)),
                     cancelled: false,
                 };
             event = server.plugin_manager.fire_blocking(&server, event);

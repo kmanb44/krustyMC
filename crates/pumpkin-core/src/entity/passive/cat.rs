@@ -733,7 +733,7 @@ impl CatRelaxOnOwnerGoal {
                 Entity::new(world.clone(), drop_pos, &EntityType::ITEM),
                 item_stack,
             );
-            world.spawn_entity(Arc::new(item_entity));
+            entity.drop_item_entity(item_entity);
         });
     }
 }

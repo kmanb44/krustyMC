@@ -300,7 +300,32 @@ impl EnderDragonEntity {
         }
     }
 
-    pub fn set_phase(&self, phase_type: EnderDragonPhase) {
+    pub fn set_phase(&self, mut phase_type: EnderDragonPhase) {
+        let current = *self
+            .phase
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let entity = &self.mob_entity.living_entity.entity;
+        if current != phase_type
+            && let Some(server) = entity.world.load().server.upgrade()
+        {
+            let mut event =
+                crate::plugin::entity::ender_dragon_change_phase::EnderDragonChangePhaseEvent {
+                    entity_id: entity.entity_id,
+                    current_phase: current.plugin_name().to_string(),
+                    new_phase: phase_type.plugin_name().to_string(),
+                    cancelled: false,
+                };
+            event = server.plugin_manager.fire_blocking(&server, event);
+            if event.cancelled {
+                return;
+            }
+            if event.new_phase != phase_type.plugin_name()
+                && let Some(other) = EnderDragonPhase::from_plugin_name(&event.new_phase)
+            {
+                phase_type = other;
+            }
+        }
         let mut phase_lock = self
             .phase
             .lock()
@@ -617,11 +642,12 @@ impl EnderDragonEntity {
                 let zd = player_pos.z - zm;
                 let dd = (xd * xd + zd * zd).max(0.1);
 
-                player.living_entity.entity.apply_knockback(
+                player.living_entity.entity.apply_knockback_because(
                     4.0,
                     xd / dd,
                     zd / dd,
                     Some(&self.mob_entity.living_entity.entity),
+                    "PUSH",
                 );
                 player.get_entity().send_velocity();
 
@@ -658,7 +684,7 @@ impl EnderDragonEntity {
         if let Some(_crystal) = nearest_crystal {
             let living = &self.mob_entity.living_entity;
             if living.health.load() < living.get_max_health() {
-                living.heal(1.0);
+                living.heal_because(1.0, "ENDER_CRYSTAL");
             }
         }
     }

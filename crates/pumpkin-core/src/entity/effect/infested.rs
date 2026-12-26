@@ -60,7 +60,7 @@ impl MobEffect for InfestedMobEffect {
                     f64::from(rz),
                 ));
 
-                world.spawn_entity(silver);
+                world.spawn_creature(silver, crate::plugin::api::events::entity::creature_spawn::CreatureSpawnReason::PotionEffect, None);
             }
 
             world.play_sound(Sound::EntitySilverfishHurt, SoundCategory::Hostile, &center);

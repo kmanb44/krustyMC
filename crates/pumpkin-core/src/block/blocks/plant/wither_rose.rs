@@ -41,7 +41,9 @@ impl BlockBehaviour for WitherRoseBlock {
                 && living_entity.entity.entity_type != &EntityType::WITHER_SKELETON
                 && args.entity.damage(args.entity, 1.0, DamageType::WITHER)
             {
-                living_entity.add_effect(Self::bee_interaction_effect());
+                crate::entity::effect::because("WITHER_ROSE", || {
+                    living_entity.add_effect(Self::bee_interaction_effect())
+                });
             }
         }
     }

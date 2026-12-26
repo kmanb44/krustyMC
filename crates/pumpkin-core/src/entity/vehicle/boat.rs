@@ -15,6 +15,7 @@ use pumpkin_data::entity::EntityType;
 use pumpkin_data::game_event::GameEvent;
 use pumpkin_data::item::Item;
 use pumpkin_data::item_stack::ItemStack;
+use pumpkin_data::tag::Taggable;
 use pumpkin_data::translation;
 use pumpkin_inventory::Inventory;
 use pumpkin_nbt::compound::NbtCompound;
@@ -112,6 +113,47 @@ impl BoatEntity {
             ],
             None,
         );
+    }
+}
+
+impl BoatEntity {
+    /// Vanilla `Boat.tick`: a living mob the boat bumps into gets in, unless a player steers, the boat is full,
+    /// or the mob is too wide or tagged `cannot_be_pushed_onto_boats`. Thunder Aces: boats never carried mobs.
+    fn pick_up_mobs(&self) {
+        let entity = &self.vehicle.entity;
+        {
+            let passengers = entity
+                .passengers
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if passengers.len() >= 2 || passengers.iter().any(|p| p.get_player().is_some()) {
+                return;
+            }
+        }
+        let world = entity.world.load();
+        let boat_width = entity.entity_dimension.load().width;
+        let area = entity.bounding_box.load().expand(0.2, -0.01, 0.2);
+        for other in world.get_entities_at_box(&area) {
+            let o = other.get_entity();
+            if o.entity_id == entity.entity_id
+                || other.get_living_entity().is_none()
+                || o.has_vehicle()
+                || o.entity_dimension.load().width > boat_width
+                || o.entity_type
+                    .has_tag(&pumpkin_data::tag::EntityType::MINECRAFT_CANNOT_BE_PUSHED_ONTO_BOATS)
+                || !o
+                    .passengers
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .is_empty()
+            {
+                continue;
+            }
+            if let Some(vehicle) = world.get_entity_by_id(entity.entity_id) {
+                entity.add_passenger(vehicle, other);
+            }
+            return;
+        }
     }
 }
 
@@ -223,11 +265,14 @@ impl EntityBase for BoatEntity {
         let container = self.inventory.as_ref()?;
         if container.has_loot_table() {
             let world = self.vehicle.entity.world.load();
-            container.unpack_loot(&crate::world::loot::LootContextParameters {
-                world: Some(&world),
-                position: Some(self.vehicle.entity.pos.load()),
-                ..Default::default()
-            });
+            container.unpack_loot(
+                &crate::world::loot::LootContextParameters {
+                    world: Some(&world),
+                    position: Some(self.vehicle.entity.pos.load()),
+                    ..Default::default()
+                },
+                self.vehicle.entity.entity_id,
+            );
         }
         Some(container.clone() as Arc<dyn Inventory>)
     }
@@ -243,6 +288,8 @@ impl EntityBase for BoatEntity {
         } else if underwater > 0.0 {
             self.ticks_underwater.store((underwater - 1.0).max(0.0));
         }
+
+        self.pick_up_mobs();
     }
 
     fn can_hit(&self) -> bool {

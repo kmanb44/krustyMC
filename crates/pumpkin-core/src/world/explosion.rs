@@ -25,7 +25,7 @@ use rand::seq::SliceRandom;
 use rustc_hash::FxHashSet;
 
 use crate::{
-    block::{ExplodeArgs, collect_loot},
+    block::{ExplodeArgs, blocks::fire::FireBlockBase, collect_loot},
     entity::{Entity, EntityBase, item::ItemEntity, projectile::is_redirectable, tnt::TNTEntity},
     world::loot::LootContextParameters,
 };
@@ -379,6 +379,8 @@ pub struct Explosion<'a> {
     /// The entity credited with the explosion when it isn't the source itself.
     indirect_source: Option<Arc<dyn EntityBase>>,
     source_is_indirect: bool,
+    /// Sets fires where it broke blocks.
+    fire: bool,
     damage_type: Option<DamageType>,
     small_particle: Particle,
     large_particle: Particle,
@@ -398,6 +400,7 @@ impl<'a> Explosion<'a> {
             source: None,
             indirect_source: None,
             source_is_indirect: false,
+            fire: false,
             damage_type: None,
             small_particle: Particle::Explosion,
             large_particle: Particle::ExplosionEmitter,
@@ -412,6 +415,12 @@ impl<'a> Explosion<'a> {
         calculator: Arc<dyn ExplosionDamageCalculator>,
     ) -> Self {
         self.damage_calculator = Some(calculator);
+        self
+    }
+
+    #[must_use]
+    pub const fn with_fire(mut self, fire: bool) -> Self {
+        self.fire = fire;
         self
     }
 
@@ -792,7 +801,7 @@ impl<'a> Explosion<'a> {
             if pushed {
                 // A living entity's goes through `EntityKnockbackEvent`
                 let knockback = if entity_base.get_living_entity().is_some() {
-                    entity.fire_knockback_events(knockback_power, knockback, None)
+                    entity.fire_knockback_events(knockback_power, knockback, None, "EXPLOSION")
                 } else {
                     Some(knockback)
                 };
@@ -838,6 +847,25 @@ impl<'a> Explosion<'a> {
                     self.from_wind_charge,
                     player.position(),
                 );
+        }
+    }
+
+    /// Vanilla `ServerExplosion.createFire`.
+    fn create_fire<'b>(&self, world: &Arc<World>, blocks: impl Iterator<Item = &'b BlockPos>) {
+        for pos in blocks {
+            if rand::random_range(0..3) == 0
+                && world.get_block_state(pos).is_air()
+                && world.get_block_state(&pos.down()).is_solid_render()
+                && world.may_ignite(
+                    *pos,
+                    "EXPLOSION",
+                    self.source.map(EntityBase::get_entity),
+                    None,
+                )
+            {
+                let fire = FireBlockBase::get_fire_type(world, pos);
+                world.set_block_state(pos, fire.default_state.id, BlockFlags::NOTIFY_ALL);
+            }
         }
     }
 
@@ -1049,7 +1077,9 @@ impl<'a> Explosion<'a> {
                 for (pos, stack) in drops {
                     world.drop_stack(&pos, stack);
                 }
-                // TODO: fire
+                if self.fire {
+                    self.create_fire(world, blocks.iter());
+                }
                 blocks.len() as u32
             }
         };

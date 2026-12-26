@@ -134,14 +134,16 @@ pub(super) fn tick_abstract_nautilus(
             .living_entity
             .has_effect(&StatusEffect::BREATH_OF_THE_NAUTILUS);
         if !has_effect || world.get_world_age() % EFFECT_REFRESH_RATE == 0 {
-            player.add_effect(Effect {
-                effect_type: &StatusEffect::BREATH_OF_THE_NAUTILUS,
-                duration: EFFECT_DURATION,
-                amplifier: 0,
-                ambient: true,
-                show_particles: true,
-                show_icon: true,
-                blend: true,
+            crate::entity::effect::because("NAUTILUS", || {
+                player.add_effect(Effect {
+                    effect_type: &StatusEffect::BREATH_OF_THE_NAUTILUS,
+                    duration: EFFECT_DURATION,
+                    amplifier: 0,
+                    ambient: true,
+                    show_particles: true,
+                    show_icon: true,
+                    blend: true,
+                })
             });
         }
     }
@@ -319,7 +321,7 @@ pub(super) fn consume_nautilus_food(player: &Arc<Player>, item_stack: &mut ItemS
         crate::item::items::bucket::fill_bucket_stack(
             item_stack,
             player,
-            &pumpkin_data::item::Item::WATER_BUCKET,
+            ItemStack::new(1, &pumpkin_data::item::Item::WATER_BUCKET),
         );
     } else {
         item_stack.decrement_unless_creative(player.gamemode.load(), 1);
@@ -380,7 +382,7 @@ pub(super) fn interact_abstract_nautilus<M: Animal>(
                 .get_data_component::<pumpkin_data::data_component_impl::FoodImpl>()
                 .map_or(1.0, |food| 2.0 * food.nutrition as f32);
             mob.use_player_item(player, item_stack);
-            mob_entity.living_entity.heal(heal);
+            mob_entity.living_entity.heal_because(heal, "EATING");
             mob.play_eating_sound();
             return true;
         }

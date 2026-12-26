@@ -84,6 +84,24 @@ impl Default for DragonFight {
     }
 }
 
+/// Plugins may forbid the egg or put something else there. Hold no lock on the fight.
+pub fn place_dragon_egg(world: &Arc<World>, pos: BlockPos) {
+    let mut state = Block::DRAGON_EGG.default_state.id;
+    if let Some(event) = crate::plugin::api::events::small::Small::DragonEgg.ask(world, |event| {
+        event.block_pos = pos;
+        event.value = i32::from(state.as_u16());
+    }) {
+        if event.cancelled {
+            return;
+        }
+        state = u16::try_from(event.value)
+            .ok()
+            .and_then(pumpkin_data::BlockStateId::new)
+            .unwrap_or(state);
+    }
+    world.set_block_state(&pos, state, BlockFlags::NOTIFY_LISTENERS);
+}
+
 impl DragonFight {
     #[must_use]
     pub fn new() -> Self {
@@ -486,9 +504,11 @@ impl DragonFight {
         }
     }
 
-    pub fn set_dragon_killed(&mut self, world: &Arc<World>, killed_uuid: Uuid) {
+    /// Returns where the dragon egg belongs, on the first kill; see [`place_dragon_egg`].
+    #[must_use]
+    pub fn set_dragon_killed(&mut self, world: &Arc<World>, killed_uuid: Uuid) -> Option<BlockPos> {
         if self.dragon_uuid.is_some() && Some(killed_uuid) != self.dragon_uuid {
-            return;
+            return None;
         }
 
         self.update_bossbar_health(world, 0.0);
@@ -500,20 +520,16 @@ impl DragonFight {
         // Spawn a new end gateway.
         self.spawn_new_gateway(world);
 
-        // Place the dragon egg on the first kill.
-        if !self.previously_killed {
+        // The dragon egg comes with the first kill.
+        let egg_pos = (!self.previously_killed).then(|| {
             let podium_pos = self.exit_portal_location.unwrap_or(self.origin);
-            let egg_pos = BlockPos::new(podium_pos.0.x, podium_pos.0.y + 4, podium_pos.0.z);
-            world.set_block_state(
-                &egg_pos,
-                Block::DRAGON_EGG.default_state.id,
-                BlockFlags::NOTIFY_LISTENERS,
-            );
-        }
+            BlockPos::new(podium_pos.0.x, podium_pos.0.y + 4, podium_pos.0.z)
+        });
 
         self.previously_killed = true;
         self.dragon_killed = true;
         self.dragon_uuid = None;
+        egg_pos
     }
 
     pub fn update_crystal_count(&mut self, world: &Arc<World>) {

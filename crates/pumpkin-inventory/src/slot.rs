@@ -105,6 +105,14 @@ pub trait Slot: Send + Sync {
         self.set_stack_no_callbacks(stack);
     }
 
+    /// A plugin put `stack` here. Result slots keep it instead of working out their own result.
+    fn set_by_plugin(&self, stack: ItemStack) {
+        self.set_stack(stack);
+    }
+
+    /// Back to the slot's own result, so that plugins are asked about it afresh.
+    fn forget_plugin_result(&self) {}
+
     /// Sets the stack without calling callbacks.
     fn set_stack_no_callbacks(&self, stack: ItemStack) {
         let inv = self.get_inventory();

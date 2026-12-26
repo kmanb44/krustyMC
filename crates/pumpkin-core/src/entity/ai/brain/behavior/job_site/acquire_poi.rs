@@ -102,7 +102,9 @@ pub fn create(
                     1,
                 );
                 drop(pois);
-                if let Some(dimension) = Dimension::from_name(tick.world.dimension.minecraft_name) {
+                if let Some(dimension) =
+                    crate::world::dimension_by_name(tick.world.dimension.minecraft_name)
+                {
                     tick.state
                         .set(memory_to_acquire, GlobalPos::new(dimension, target_pos));
                 }

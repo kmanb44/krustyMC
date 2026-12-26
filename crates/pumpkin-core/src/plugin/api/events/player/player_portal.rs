@@ -17,6 +17,9 @@ pub struct PlayerPortalEvent {
 
     /// The destination position, if known.
     pub to_pos: Option<BlockPos>,
+
+    /// Where the player goes, exactly. Plugins may change it.
+    pub transition: Option<crate::world::portal::TeleportTransition>,
 }
 
 impl PlayerEvent for PlayerPortalEvent {

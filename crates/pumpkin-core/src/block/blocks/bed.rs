@@ -201,8 +201,205 @@ impl BlockBehaviour for BedBlock {
     }
 }
 
+/// What comes of clicking a bed once plugins were asked.
+pub enum BedAnswer {
+    Sleep,
+    Explode,
+    Nothing,
+}
+
 impl BedBlock {
-    #[expect(clippy::too_many_lines)]
+    fn explode(world: &Arc<World>, bed_head_pos: BlockPos, bed_foot_pos: BlockPos) {
+        world.break_block(&bed_head_pos, None, BlockFlags::SKIP_DROPS);
+        world.break_block(&bed_foot_pos, None, BlockFlags::SKIP_DROPS);
+
+        let explosion = Explosion::new(
+            5.0,
+            bed_head_pos.to_centered_f64(),
+            world.get_block_interaction(ExplosionInteraction::Block),
+        )
+        .with_damage_type(DamageType::BAD_RESPAWN_POINT)
+        .with_fire(true);
+        world.run_explosion(&explosion);
+    }
+
+    /// Why the player cannot sleep here and what they are told; sets their respawn point on the way.
+    fn sleep_problem(
+        world: &Arc<World>,
+        player: &Arc<Player>,
+        bed_head_pos: BlockPos,
+        bed_foot_pos: BlockPos,
+    ) -> Option<(&'static str, Option<pumpkin_util::text::TextComponent>)> {
+        let is_dark = world.is_dark_outside();
+        let can_sleep = world.dimension.bed_rule.can_sleep(is_dark);
+        let can_set_spawn = world.dimension.bed_rule.can_set_spawn(is_dark);
+
+        let not_now = || {
+            if world.dimension.bed_rule.can_sleep(true) {
+                "NOT_POSSIBLE_NOW"
+            } else {
+                "NOT_POSSIBLE_HERE"
+            }
+        };
+        if !can_set_spawn && !can_sleep {
+            return Some((
+                not_now(),
+                Some(pumpkin_macros::translate_cross!(
+                    translation::java::BLOCK_MINECRAFT_BED_NO_SLEEP,
+                    translation::bedrock::TILE_BED_NOSLEEP
+                )),
+            ));
+        }
+
+        // Make sure the bed is not obstructed
+        if world.get_block_state(&bed_head_pos.up()).is_solid()
+            || world.get_block_state(&bed_foot_pos.up()).is_solid()
+        {
+            return Some((
+                "OBSTRUCTED",
+                Some(pumpkin_macros::translate_cross!(
+                    translation::java::BLOCK_MINECRAFT_BED_OBSTRUCTED,
+                    translation::bedrock::TILE_BED_OBSTRUCTED
+                )),
+            ));
+        }
+
+        // Make sure player is close enough
+        if !player
+            .position()
+            .is_within_bounds(bed_head_pos.to_f64(), 3.0, 3.0, 3.0)
+            && !player
+                .position()
+                .is_within_bounds(bed_foot_pos.to_f64(), 3.0, 3.0, 3.0)
+        {
+            return Some((
+                "TOO_FAR_AWAY",
+                Some(pumpkin_macros::translate_cross!(
+                    translation::java::BLOCK_MINECRAFT_BED_TOO_FAR_AWAY,
+                    translation::bedrock::TILE_BED_TOOFAR
+                )),
+            ));
+        }
+
+        // Set respawn point
+        if can_set_spawn
+            && player.change_respawn_point(
+                world.dimension.clone(),
+                bed_head_pos,
+                player.get_entity().yaw.load(),
+                player.get_entity().pitch.load(),
+                false,
+                "BED",
+            )
+        {
+            player.send_system_message(&pumpkin_macros::translate_cross!(
+                translation::java::BLOCK_MINECRAFT_SET_SPAWN,
+                translation::bedrock::TILE_BED_RESPAWNSET
+            ));
+        }
+
+        // Make sure the time and weather allows sleep
+        if !can_sleep {
+            return Some((
+                not_now(),
+                Some(pumpkin_macros::translate_cross!(
+                    translation::java::BLOCK_MINECRAFT_BED_NO_SLEEP,
+                    translation::bedrock::TILE_BED_NOSLEEP
+                )),
+            ));
+        }
+
+        // Make sure there are no monsters nearby
+        for entity in world.entities.load().iter() {
+            if !entity_prevents_sleep(entity.get_entity())
+                || entity
+                    .get_mob()
+                    .is_some_and(|mob| !mob.is_preventing_player_rest(player.as_ref()))
+            {
+                continue;
+            }
+
+            let pos = entity.get_entity().pos.load();
+            if pos.is_within_bounds(bed_head_pos.to_f64(), 8.0, 5.0, 8.0)
+                || pos.is_within_bounds(bed_foot_pos.to_f64(), 8.0, 5.0, 8.0)
+            {
+                return Some((
+                    "NOT_SAFE",
+                    Some(pumpkin_macros::translate_cross!(
+                        translation::java::BLOCK_MINECRAFT_BED_NOT_SAFE,
+                        translation::bedrock::TILE_BED_NOTSAFE
+                    )),
+                ));
+            }
+        }
+
+        None
+    }
+
+    /// Lets plugins decide about sleeping and tells the player why not.
+    pub fn ask(
+        world: &Arc<World>,
+        player: &Arc<Player>,
+        bed_pos: BlockPos,
+        problem: Option<(&'static str, Option<pumpkin_util::text::TextComponent>)>,
+    ) -> BedAnswer {
+        use crate::plugin::api::events::player::player_bed::{
+            PlayerBedEnterEvent, PlayerBedFailEnterEvent,
+        };
+        let rule = &world.dimension.bed_rule;
+        let is_dark = world.is_dark_outside();
+        let result = |now, ever| match (now, ever) {
+            (true, _) => "ALLOWED",
+            (false, true) => "TOO_MUCH_LIGHT",
+            (false, false) => "NEVER",
+        };
+        let can_sleep = result(rule.can_sleep(is_dark), rule.can_sleep(true));
+        let can_set_spawn = result(rule.can_set_spawn(is_dark), rule.can_set_spawn(true));
+        let (mut reason, mut message) = problem.map_or((None, None), |(r, m)| (Some(r), m));
+        let mut will_explode = reason == Some("EXPLOSION");
+        if let Some(server) = world.server.upgrade() {
+            let mut event = PlayerBedEnterEvent::new(player.clone(), bed_pos);
+            event.problem = reason;
+            event.can_sleep = can_sleep;
+            event.can_set_spawn = can_set_spawn;
+            event.cancelled = reason.is_some();
+            event = server.plugin_manager.fire_blocking(&server, event);
+            if !event.cancelled {
+                return BedAnswer::Sleep;
+            }
+            if event.denied || reason.is_none() {
+                reason = Some("OTHER_PROBLEM");
+                message = None;
+                will_explode = false;
+            }
+            let mut event = PlayerBedFailEnterEvent {
+                player: player.clone(),
+                bed_pos,
+                problem: reason.unwrap_or("OTHER_PROBLEM"),
+                can_sleep,
+                can_set_spawn,
+                will_explode,
+                message,
+                cancelled: false,
+            };
+            event = server.plugin_manager.fire_blocking(&server, event);
+            if event.cancelled {
+                return BedAnswer::Nothing;
+            }
+            will_explode = event.will_explode;
+            message = event.message;
+        } else if reason.is_none() {
+            return BedAnswer::Sleep;
+        }
+        if will_explode {
+            return BedAnswer::Explode;
+        }
+        if let Some(message) = message {
+            player.send_system_message_raw(&message, true);
+        }
+        BedAnswer::Nothing
+    }
+
     fn use_bed(
         world: &Arc<World>,
         player: &Arc<Player>,
@@ -220,51 +417,6 @@ impl BedBlock {
         } else {
             (position.offset(bed_props.facing.to_offset()), *position)
         };
-
-        // BedRule.destroyOnUse: BedBlock explodes
-        if world.dimension.bed_rule.destroy_on_use {
-            world.break_block(&bed_head_pos, None, BlockFlags::SKIP_DROPS);
-            world.break_block(&bed_foot_pos, None, BlockFlags::SKIP_DROPS);
-
-            let explosion = Explosion::new(
-                5.0,
-                bed_head_pos.to_centered_f64(),
-                world.get_block_interaction(ExplosionInteraction::Block),
-            )
-            .with_damage_type(DamageType::BAD_RESPAWN_POINT);
-            world.run_explosion(&explosion);
-
-            return BlockActionResult::SuccessServer;
-        }
-
-        let is_dark = world.is_dark_outside();
-        let can_sleep = world.dimension.bed_rule.can_sleep(is_dark);
-        let can_set_spawn = world.dimension.bed_rule.can_set_spawn(is_dark);
-
-        if !can_set_spawn && !can_sleep {
-            player.send_system_message_raw(
-                &pumpkin_macros::translate_cross!(
-                    translation::java::BLOCK_MINECRAFT_BED_NO_SLEEP,
-                    translation::bedrock::TILE_BED_NOSLEEP
-                ),
-                true,
-            );
-            return BlockActionResult::SuccessServer;
-        }
-
-        // Make sure the bed is not obstructed
-        if world.get_block_state(&bed_head_pos.up()).is_solid()
-            || world.get_block_state(&bed_foot_pos.up()).is_solid()
-        {
-            player.send_system_message_raw(
-                &pumpkin_macros::translate_cross!(
-                    translation::java::BLOCK_MINECRAFT_BED_OBSTRUCTED,
-                    translation::bedrock::TILE_BED_OBSTRUCTED
-                ),
-                true,
-            );
-            return BlockActionResult::SuccessServer;
-        }
 
         // Make sure the bed is not occupied
         if bed_props.occupied {
@@ -294,85 +446,17 @@ impl BedBlock {
             return BlockActionResult::SuccessServer;
         }
 
-        // Make sure player is close enough
-        if !player
-            .position()
-            .is_within_bounds(bed_head_pos.to_f64(), 3.0, 3.0, 3.0)
-            && !player
-                .position()
-                .is_within_bounds(bed_foot_pos.to_f64(), 3.0, 3.0, 3.0)
-        {
-            player.send_system_message_raw(
-                &pumpkin_macros::translate_cross!(
-                    translation::java::BLOCK_MINECRAFT_BED_TOO_FAR_AWAY,
-                    translation::bedrock::TILE_BED_TOOFAR
-                ),
-                true,
-            );
-            return BlockActionResult::SuccessServer;
-        }
-
-        // Set respawn point
-        if can_set_spawn
-            && player.set_respawn_point(
-                world.dimension.clone(),
-                bed_head_pos,
-                player.get_entity().yaw.load(),
-                player.get_entity().pitch.load(),
-                false,
-            )
-        {
-            player.send_system_message(&pumpkin_macros::translate_cross!(
-                translation::java::BLOCK_MINECRAFT_SET_SPAWN,
-                translation::bedrock::TILE_BED_RESPAWNSET
-            ));
-        }
-
-        // Make sure the time and weather allows sleep
-        if !can_sleep {
-            player.send_system_message_raw(
-                &pumpkin_macros::translate_cross!(
-                    translation::java::BLOCK_MINECRAFT_BED_NO_SLEEP,
-                    translation::bedrock::TILE_BED_NOSLEEP
-                ),
-                true,
-            );
-            return BlockActionResult::SuccessServer;
-        }
-
-        // Make sure there are no monsters nearby
-        for entity in world.entities.load().iter() {
-            if !entity_prevents_sleep(entity.get_entity())
-                || entity
-                    .get_mob()
-                    .is_some_and(|mob| !mob.is_preventing_player_rest(player.as_ref()))
-            {
-                continue;
-            }
-
-            let pos = entity.get_entity().pos.load();
-            if pos.is_within_bounds(bed_head_pos.to_f64(), 8.0, 5.0, 8.0)
-                || pos.is_within_bounds(bed_foot_pos.to_f64(), 8.0, 5.0, 8.0)
-            {
-                player.send_system_message_raw(
-                    &pumpkin_macros::translate_cross!(
-                        translation::java::BLOCK_MINECRAFT_BED_NOT_SAFE,
-                        translation::bedrock::TILE_BED_NOTSAFE
-                    ),
-                    true,
-                );
-                return BlockActionResult::SuccessServer;
-            }
-        }
-
-        if let Some(server) = world.server.upgrade() {
-            let mut event =
-                crate::plugin::api::events::player::player_bed::PlayerBedEnterEvent::new(
-                    player.clone(),
-                    bed_head_pos,
-                );
-            event = server.plugin_manager.fire_blocking(&server, event);
-            if event.cancelled {
+        // The bed explodes instead where its rule says so.
+        let problem = if world.dimension.bed_rule.destroy_on_use {
+            Some(("EXPLOSION", None))
+        } else {
+            Self::sleep_problem(world, player, bed_head_pos, bed_foot_pos)
+        };
+        match Self::ask(world, player, bed_head_pos, problem) {
+            BedAnswer::Sleep => {}
+            BedAnswer::Nothing => return BlockActionResult::SuccessServer,
+            BedAnswer::Explode => {
+                Self::explode(world, bed_head_pos, bed_foot_pos);
                 return BlockActionResult::SuccessServer;
             }
         }

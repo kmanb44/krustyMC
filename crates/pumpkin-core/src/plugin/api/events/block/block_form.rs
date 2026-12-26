@@ -1,3 +1,4 @@
+use pumpkin_data::BlockStateId;
 use std::sync::Arc;
 
 use pumpkin_data::Block;
@@ -17,6 +18,9 @@ pub struct BlockFormEvent {
 
     /// The formed block type.
     pub block: &'static Block,
+
+    /// What forms; plugins may change it.
+    pub new_state_id: BlockStateId,
 }
 
 impl BlockFormEvent {
@@ -26,6 +30,7 @@ impl BlockFormEvent {
             world,
             block_pos,
             block,
+            new_state_id: block.default_state.id,
             cancelled: false,
         }
     }

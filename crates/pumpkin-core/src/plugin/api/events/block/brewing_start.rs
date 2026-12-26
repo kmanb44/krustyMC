@@ -11,6 +11,9 @@ pub struct BrewingStartEvent {
     pub block_pos: BlockPos,
     pub world: Arc<World>,
     pub brewing_time: i32,
+
+    /// The ingredient.
+    pub ingredient: Option<pumpkin_data::item_stack::ItemStack>,
 }
 
 impl BrewingStartEvent {
@@ -20,6 +23,7 @@ impl BrewingStartEvent {
             block_pos,
             world,
             brewing_time,
+            ingredient: None,
             cancelled: false,
         }
     }

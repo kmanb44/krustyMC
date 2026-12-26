@@ -548,6 +548,7 @@ impl BlockBehaviour for SignBlock {
             args.player,
             args.position,
             text,
+            is_front_text,
             sign_entity.allow_op_features(),
         );
 
@@ -641,11 +642,20 @@ impl BlockBehaviour for SignBlock {
                     args.player,
                     args.position,
                     text,
+                    is_front_text,
                     sign_entity.allow_op_features(),
                 );
                 if pumpkin_item.as_any().is::<GlowingInkSacItem>() {
+                    // Thunder Aces: GlowedSign matched every item_used_on_block criterion (7 advancements
+                    // at once); match the real block and item instead, as vanilla does.
                     args.player.trigger_advancement(
-                        crate::entity::player::advancement::trigger::AdvancementTrigger::GlowedSign,
+                        crate::entity::player::advancement::trigger::AdvancementTrigger::ItemUsedOnBlock {
+                            block_id: format!("minecraft:{}", args.block.name),
+                            item_id: pumpkin_data::item::Item::GLOW_INK_SAC.registry_key.to_string(),
+                            state: None,
+                            smokey: None,
+                            biome: None,
+                        },
                     );
                 }
                 if !args.player.has_infinite_materials() {
@@ -773,6 +783,7 @@ fn execute_click_commands_if_present(
     player: &Arc<Player>,
     position: &BlockPos,
     text: &Text,
+    front: bool,
     allow_op_features: bool,
 ) -> bool {
     let Some(server) = world.server.upgrade() else {
@@ -816,9 +827,29 @@ fn execute_click_commands_if_present(
                     player.get_display_name(),
                     server.clone(),
                 );
-                let command = command.strip_prefix('/').unwrap_or(command.as_ref());
+                let mut command = command
+                    .strip_prefix('/')
+                    .unwrap_or(command.as_ref())
+                    .to_string();
+                if let Some(event) =
+                    crate::plugin::api::events::small::Small::SignCommand.ask(world, |event| {
+                        event.entity = Some(player.entity_id());
+                        event.block_pos = *position;
+                        event.text = format!("/{command}");
+                        event.flag = front;
+                    })
+                {
+                    if event.cancelled {
+                        continue;
+                    }
+                    command = event
+                        .text
+                        .strip_prefix('/')
+                        .unwrap_or(&event.text)
+                        .to_string();
+                }
                 let dispatcher = server.command_dispatcher.load();
-                dispatcher.handle_command(&source, command);
+                dispatcher.handle_command(&source, &command);
             }
             ClickEvent::ShowDialog { dialog } => show_inline_dialog(player, &dialog),
             ClickEvent::Custom { id, payload } => {

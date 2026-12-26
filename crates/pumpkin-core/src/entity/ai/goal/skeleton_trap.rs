@@ -47,16 +47,29 @@ impl Goal for SkeletonTrapGoal {
         let entity = mob.get_entity();
         let world = entity.world.load_full();
         let pos = entity.pos.load();
+        if crate::plugin::api::events::small::Small::HorseTrap
+            .is_refused(&world, |event| event.entity = Some(entity.entity_id))
+        {
+            return;
+        }
         let difficulty = RegionalDifficulty::at(&world, pos);
         horse.set_trap(false);
         horse.set_tamed(true);
         horse.set_age(0);
-        world.strike_lightning(pos, true);
+        world.strike_lightning_because(
+            pos,
+            true,
+            crate::plugin::api::events::entity::creature_spawn::CreatureSpawnReason::Trap,
+        );
         let Some(vehicle) = world.get_entity_by_id(entity.entity_id) else {
             return;
         };
         let skeleton = create_skeleton(&world, &difficulty, pos);
-        if !world.spawn_entity(skeleton.clone()) {
+        if !world.spawn_creature(
+            skeleton.clone(),
+            crate::plugin::api::events::entity::creature_spawn::CreatureSpawnReason::Trap,
+            None,
+        ) {
             return;
         }
         entity.add_passenger(vehicle, skeleton);
@@ -74,7 +87,11 @@ impl Goal for SkeletonTrapGoal {
                 triangle(&mut rng, PUSH_SPREAD),
             );
             other_horse.get_entity().add_velocity(push);
-            world.spawn_entity(other_horse);
+            world.spawn_creature(
+                other_horse,
+                crate::plugin::api::events::entity::creature_spawn::CreatureSpawnReason::Trap,
+                None,
+            );
         }
     }
 

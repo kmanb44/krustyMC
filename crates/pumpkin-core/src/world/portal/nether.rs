@@ -267,7 +267,7 @@ impl NetherPortal {
         self.height
     }
 
-    pub fn create(&self, world: &Arc<World>) {
+    pub fn create(&self, world: &Arc<World>, entity_id: Option<i32>) {
         let mut props = NetherPortalLikeProperties::default(&Block::NETHER_PORTAL);
         props.axis = self.axis;
         let state = props.to_state_id(&Block::NETHER_PORTAL);
@@ -278,6 +278,31 @@ impl NetherPortal {
                 .offset_dir(self.negative_direction.to_offset(), self.width as i32 - 1),
         );
 
+        let blocks: Vec<_> = blocks.into_iter().collect();
+        let (width, height) = (self.width as i32, self.height as i32);
+        let mut changed = Vec::new();
+        for along in -1..=width {
+            for up in -1..=height {
+                // The frame, without its corners.
+                if (along == -1 || along == width) != (up == -1 || up == height) {
+                    let pos = self
+                        .lower_conor
+                        .offset_dir(self.negative_direction.to_offset(), along)
+                        .offset_dir(BlockDirection::Up.to_offset(), up);
+                    changed.push((pos, world.get_block_state_id(&pos)));
+                }
+            }
+        }
+        changed.extend(blocks.iter().map(|pos| (*pos, state)));
+        if !world.may_create_portal(
+            self.lower_conor,
+            crate::plugin::api::events::world::portal_create::PortalType::Nether,
+            "FIRE",
+            changed,
+            entity_id,
+        ) {
+            return;
+        }
         for pos in blocks {
             world.set_block_state(
                 &pos,
@@ -771,7 +796,8 @@ impl NetherPortal {
         lower_corner: BlockPos,
         axis: HorizontalAxis,
         is_fallback: bool,
-    ) {
+        entity_id: i32,
+    ) -> bool {
         let direction = if axis == HorizontalAxis::X {
             BlockDirection::East
         } else {
@@ -786,6 +812,7 @@ impl NetherPortal {
         let obsidian_state = Block::OBSIDIAN.default_state.id;
         let air_state = Block::AIR.default_state.id;
 
+        let mut blocks = Vec::new();
         if is_fallback {
             // Clear area around the portal matching vanilla exactly:
             // perpendicular: -1, 0, 1 (3 blocks)
@@ -804,7 +831,7 @@ impl NetherPortal {
                         } else {
                             air_state
                         };
-                        world.set_block_state(&pos, state, BlockFlags::NOTIFY_ALL);
+                        blocks.push((pos, state));
                     }
                 }
             }
@@ -816,7 +843,7 @@ impl NetherPortal {
                     let pos = lower_corner
                         .offset_dir(direction.to_offset(), portal_dir)
                         .offset_dir(BlockDirection::Up.to_offset(), height);
-                    world.set_block_state(&pos, obsidian_state, BlockFlags::NOTIFY_ALL);
+                    blocks.push((pos, obsidian_state));
                 }
             }
         }
@@ -830,9 +857,23 @@ impl NetherPortal {
                 let pos = lower_corner
                     .offset_dir(direction.to_offset(), x)
                     .offset_dir(BlockDirection::Up.to_offset(), y);
+                blocks.push((pos, portal_state));
+            }
+        }
+        if !world.may_create_portal(
+            lower_corner,
+            crate::plugin::api::events::world::portal_create::PortalType::Nether,
+            "NETHER_PAIR",
+            blocks.clone(),
+            Some(entity_id),
+        ) {
+            return false;
+        }
+        for (pos, state) in blocks {
+            if state == portal_state {
                 world.set_block_state(
                     &pos,
-                    portal_state,
+                    state,
                     BlockFlags::NOTIFY_LISTENERS | BlockFlags::UPDATE_KNOWN_SHAPE,
                 );
                 world
@@ -840,8 +881,11 @@ impl NetherPortal {
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner)
                     .add_portal(pos);
+            } else {
+                world.set_block_state(&pos, state, BlockFlags::NOTIFY_ALL);
             }
         }
+        true
     }
 }
 

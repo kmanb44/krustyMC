@@ -33,7 +33,7 @@ impl ApplyExhaustion {
 
         if let Some(player) = player {
             let exhaustion = self.amount.calculate(enchantment_level);
-            player.add_exhaustion(exhaustion);
+            player.add_exhaustion(exhaustion, "UNKNOWN");
         }
     }
 }

@@ -23,7 +23,6 @@ use crate::entity::projectile::arrow::ArrowEntity;
 use crate::entity::projectile_deflection::{ProjectileDeflection, default_deflection};
 use crate::entity::vehicle::boat::BoatEntity;
 use crate::plugin::api::events::entity::entity_target::{EntityTargetEvent, TargetReason};
-use crate::plugin::api::events::player::player_shear_entity::PlayerShearEntityEvent;
 use crate::server::Server;
 use crate::world::World;
 use crate::world::brightness::DAYLIGHT_BRIGHTNESS;
@@ -153,6 +152,21 @@ impl SteeredMob<'_> {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
+}
+
+thread_local! {
+    static SKIP_BUSY_BRAINS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Runs `read`, in which saving a mob leaves out its brain when that is being used. For plugins:
+/// a brain in use may be waiting for the very plugin that asks. Saving the world must wait.
+// shortcut: a brain taken between the check and the read still blocks; both would have to be one
+// `try_lock` if plugins ever read mobs from threads of their own a lot.
+pub fn without_waiting_for_brains<R>(read: impl FnOnce() -> R) -> R {
+    let before = SKIP_BUSY_BRAINS.replace(true);
+    let result = read();
+    SKIP_BUSY_BRAINS.set(before);
+    result
 }
 
 pub struct MobEntity {
@@ -917,11 +931,20 @@ impl MobEntity {
         BrainCallbackResult::Complete
     }
 
+    fn brain_is_free(&self) -> bool {
+        !matches!(
+            self.brain.try_lock(),
+            Err(std::sync::TryLockError::WouldBlock)
+        )
+    }
+
     pub fn write_mob_nbt(&self, mob: &dyn Mob, nbt: &mut NbtCompound) {
-        nbt.put_compound(
-            "Brain",
-            self.with_brain(mob, |brain| brain.pack().into_nbt()),
-        );
+        if !SKIP_BUSY_BRAINS.get() || self.brain_is_free() {
+            nbt.put_compound(
+                "Brain",
+                self.with_brain(mob, |brain| brain.pack().into_nbt()),
+            );
+        }
         nbt.put_bool("CanPickUpLoot", self.can_pick_up_loot());
         nbt.put_bool(
             "PersistenceRequired",
@@ -1333,11 +1356,8 @@ impl MobEntity {
             .as_ref()
             .is_some_and(|holder| holder.get_entity().entity_id == player.entity_id())
         {
-            if !entity.unleash() {
+            if !entity.unleash_by(player) {
                 return Some(false);
-            }
-            if player.gamemode.load() != pumpkin_util::GameMode::Creative {
-                entity.spawn_at_location(ItemStack::new(1, &Item::LEAD));
             }
             emit_entity_interact(entity, player);
             entity.world.load().play_sound(
@@ -1501,7 +1521,7 @@ static LEAST_SLIPPERINESS: LazyLock<f32> = LazyLock::new(|| {
         .fold(f32::MAX, f32::min)
 });
 
-/// Rolls a gift loot table at the mob and hands each stack a plugin did not cancel to `drop`.
+/// Rolls a gift loot table at the mob and hands each stack to `drop`.
 /// Returns whether anything was dropped.
 pub(crate) fn drop_from_gift_loot_table(
     mob: &dyn Mob,
@@ -1524,18 +1544,6 @@ pub(crate) fn drop_from_gift_loot_table(
         crate::world::loot::generate_loot_from_handle(&table, mob.get_random().random(), &params);
     let mut dropped = false;
     for stack in drops {
-        let mut drop_event =
-            crate::plugin::api::events::entity::entity_drop_item::EntityDropItemEvent::new(
-                entity.entity_id,
-                format!("minecraft:{}", stack.item.registry_key),
-                stack.item_count,
-            );
-        if let Some(server) = world.server.upgrade() {
-            drop_event = server.plugin_manager.fire_blocking(&server, drop_event);
-        }
-        if drop_event.cancelled {
-            continue;
-        }
         drop(stack);
         dropped = true;
     }
@@ -2145,18 +2153,15 @@ pub trait Mob: EntityBase + Send + Sync {
 
         let entity = &living.entity;
         let world = entity.world.load();
-        if let Some(server) = world.server.upgrade() {
-            let mut event = PlayerShearEntityEvent {
-                player: player.clone(),
-                entity_id: entity.entity_id,
-                hand: hand.packet_id(),
-                cancelled: false,
-            };
-            event = server.plugin_manager.fire_blocking(&server, event);
-            if event.cancelled {
-                return Some(false);
-            }
-        }
+        let Some(drops) = crate::entity::shearable::ask_shear(
+            player,
+            entity,
+            shears,
+            Some(hand),
+            vec![stack.clone()],
+        ) else {
+            return Some(false);
+        };
 
         let _ = player.damage_held_stack(shears, 1, hand);
         mob_entity.set_item_slot(&slot, ItemStack::EMPTY.clone());
@@ -2170,7 +2175,9 @@ pub trait Mob: EntityBase + Send + Sync {
         );
         let item_id = stack.item.registry_key.to_string();
         let dropped = !stack.is_empty() && !stack.is_broken();
-        entity.spawn_at_location_with_offset(stack, super::average_passenger_attachment(self));
+        for drop in drops {
+            entity.spawn_at_location_with_offset(drop, super::average_passenger_attachment(self));
+        }
         if dropped {
             player.trigger_advancement(
                 crate::entity::player::advancement::trigger::AdvancementTrigger::PlayerShearedEquipment {
@@ -3059,6 +3066,7 @@ pub trait Mob: EntityBase + Send + Sync {
             child_id,
             experience,
         );
+        event.breeder = mob.breeder.load();
         event = server.plugin_manager.fire_blocking(&server, event);
         (!event.cancelled).then_some(event.experience)
     }

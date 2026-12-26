@@ -333,6 +333,20 @@ fn living_target(mob: &dyn Mob) -> Option<Arc<dyn EntityBase>> {
     })
 }
 
+/// Lets plugins refuse a spell, named as Bukkit does.
+pub(super) fn may_cast(caster: &Entity, spell: &str) -> bool {
+    let Some(server) = caster.world.load().server.upgrade() else {
+        return true;
+    };
+    let mut event =
+        crate::plugin::api::events::entity::entity_spell_cast::EntitySpellCastEvent::new(
+            caster.entity_id,
+            spell.to_string(),
+        );
+    event = server.plugin_manager.fire_blocking(&server, event);
+    !event.cancelled
+}
+
 pub struct EvokerCastingSpellGoal {
     evoker: Weak<EvokerEntity>,
 }
@@ -526,6 +540,9 @@ impl Goal for EvokerAttackSpellGoal {
             return;
         };
 
+        if !may_cast(mob.get_entity(), "FANGS") {
+            return;
+        }
         mob.play_entity_sound(Sound::EntityEvokerCastSpell, 1.0, 1.0);
 
         let evoker_pos = evoker.mob_entity.living_entity.entity.pos.load();
@@ -657,6 +674,9 @@ impl Goal for EvokerSummonSpellGoal {
         let Some(evoker) = self.evoker.upgrade() else {
             return;
         };
+        if !may_cast(mob.get_entity(), "SUMMON_VEX") {
+            return;
+        }
         mob.play_entity_sound(Sound::EntityEvokerCastSpell, 1.0, 1.0);
 
         let evoker_ent = &evoker.mob_entity.living_entity.entity;
@@ -693,7 +713,11 @@ impl Goal for EvokerSummonSpellGoal {
             vex.set_limited_life(life_ticks);
 
             let vex_uuid = vex.get_entity().entity_uuid.to_string();
-            if world.spawn_entity(vex) {
+            if world.spawn_creature(
+                vex,
+                crate::plugin::api::events::entity::creature_spawn::CreatureSpawnReason::Spell,
+                None,
+            ) {
                 if let Some(ref team_name) = evoker_team {
                     let mut scoreboard = world
                         .scoreboard
@@ -812,6 +836,9 @@ impl Goal for EvokerWololoSpellGoal {
         let Some(evoker) = self.evoker.upgrade() else {
             return;
         };
+        if !may_cast(mob.get_entity(), "WOLOLO") {
+            return;
+        }
         mob.play_entity_sound(Sound::EntityEvokerCastSpell, 1.0, 1.0);
 
         if let Some(target) = evoker.wololo_target()

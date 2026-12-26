@@ -27,7 +27,7 @@ fn ban_profile(context: &CommandContext, profile: &GameProfile, reason: Option<S
     let server = context.source.server();
     let mut banned_players = server.data.banned_player_list.write().unwrap();
 
-    let reason = reason.unwrap_or_else(|| "Banned by an operator.".to_string());
+    let reason = reason.unwrap_or_else(|| crate::net::DEFAULT_BAN_REASON.to_string());
 
     if let Some(entry) = banned_players
         .banned_players
@@ -57,7 +57,7 @@ fn ban_profile(context: &CommandContext, profile: &GameProfile, reason: Option<S
             translation::bedrock::COMMANDS_BAN_SUCCESS,
             [
                 TextComponent::text(profile.name.clone()),
-                TextComponent::text(reason),
+                crate::net::ban_reason(&reason),
             ],
         ),
         true,

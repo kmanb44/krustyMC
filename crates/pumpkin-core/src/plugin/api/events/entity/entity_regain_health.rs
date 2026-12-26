@@ -9,6 +9,9 @@ pub struct EntityRegainHealthEvent {
 
     /// The amount of health regained.
     pub amount: f32,
+
+    /// Bukkit's name of the reason.
+    pub reason: &'static str,
 }
 
 impl EntityRegainHealthEvent {
@@ -17,6 +20,7 @@ impl EntityRegainHealthEvent {
         Self {
             entity_id,
             amount,
+            reason: "CUSTOM",
             cancelled: false,
         }
     }

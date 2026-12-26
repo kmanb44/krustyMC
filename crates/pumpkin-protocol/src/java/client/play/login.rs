@@ -262,13 +262,19 @@ impl ClientPacket for CLogin<'_> {
                 write.write_all(&nbt_bytes)?;
                 if v1_16_2 && *version < JavaMinecraftVersion::V_1_19 {
                     // In 1.16.2 - 1.18.2, this field is the dimension type NBT Compound!
-                    let dim_type_compound =
-                        get_dimension_type_nbt(*version, self.spawn_data.dimension.minecraft_name);
+                    let dim_type_compound = get_dimension_type_nbt(
+                        *version,
+                        crate::java::client::play::player_spawn_data::type_name(
+                            &self.spawn_data.dimension,
+                        ),
+                    );
                     let dim_bytes = pumpkin_nbt::Nbt::new(String::new(), dim_type_compound).write();
                     write.write_all(&dim_bytes)?;
                 } else {
                     // In 1.16 - 1.16.1 and 1.19 - 1.20.1, this field is the dimension Identifier string
-                    write.write_string(self.spawn_data.dimension.minecraft_name)?;
+                    write.write_string(crate::java::client::play::player_spawn_data::type_name(
+                        &self.spawn_data.dimension,
+                    ))?;
                 }
                 write.write_string(self.spawn_data.dimension.minecraft_name)?;
             }
@@ -312,7 +318,9 @@ impl ClientPacket for CLogin<'_> {
                 if v1_20_5 {
                     write.write_var_int(&VarInt(self.spawn_data.dimension.id as i32))?;
                 } else {
-                    write.write_string(self.spawn_data.dimension.minecraft_name)?;
+                    write.write_string(crate::java::client::play::player_spawn_data::type_name(
+                        &self.spawn_data.dimension,
+                    ))?;
                 }
                 write.write_string(self.spawn_data.dimension.minecraft_name)?;
                 if *version < JavaMinecraftVersion::V_26_4 {

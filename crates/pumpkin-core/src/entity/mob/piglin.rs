@@ -859,7 +859,7 @@ impl PiglinEntity {
             }
         }
 
-        world.spawn_entity(zombified);
+        world.spawn_creature(zombified, crate::plugin::api::events::entity::creature_spawn::CreatureSpawnReason::PiglinZombified, None);
         entity.remove();
     }
 }

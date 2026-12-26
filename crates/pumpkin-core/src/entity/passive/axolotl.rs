@@ -163,18 +163,20 @@ fn apply_supporting_effects(player: &Player, source: &dyn crate::entity::EntityB
         .get_effect(&StatusEffect::REGENERATION)
         .map(|effect| effect.duration);
     if let Some(duration) = supporting_regeneration_duration(current) {
-        player.add_effect_with_source(
-            Effect {
-                effect_type: &StatusEffect::REGENERATION,
-                duration,
-                amplifier: 0,
-                ambient: false,
-                show_particles: true,
-                show_icon: true,
-                blend: false,
-            },
-            source,
-        );
+        crate::entity::effect::because("AXOLOTL", || {
+            player.add_effect_with_source(
+                Effect {
+                    effect_type: &StatusEffect::REGENERATION,
+                    duration,
+                    amplifier: 0,
+                    ambient: false,
+                    show_particles: true,
+                    show_icon: true,
+                    blend: false,
+                },
+                source,
+            )
+        });
     }
     player.remove_effect(&StatusEffect::MINING_FATIGUE);
 }

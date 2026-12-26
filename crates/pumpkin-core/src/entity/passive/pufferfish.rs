@@ -70,6 +70,17 @@ impl PufferfishEntity {
     }
 
     pub fn set_puff_state(&self, state: i32) {
+        if state != self.get_puff_state()
+            && crate::plugin::api::events::small::Small::PuffState.is_refused(
+                &self.get_entity().world.load(),
+                |event| {
+                    event.entity = Some(self.get_entity().entity_id);
+                    event.value = state;
+                },
+            )
+        {
+            return;
+        }
         self.puff_state.store(state, Relaxed);
         self.get_entity()
             .set_synced_data(pumpkin_data::tracked_data::pufferfish::PUFF_STATE, state);
@@ -129,7 +140,7 @@ impl PufferfishEntity {
             Some(self),
         ) {
             if let Some(living) = mob.get_living_entity() {
-                living.add_effect(Self::poison(state));
+                crate::entity::effect::because("ATTACK", || living.add_effect(Self::poison(state)));
             }
             self.play_entity_sound(Sound::EntityPufferFishSting, 1.0, 1.0);
         }
@@ -214,7 +225,9 @@ impl Mob for PufferfishEntity {
                     0.0,
                 ));
             }
-            player.add_effect_with_source(Self::poison(state), this);
+            crate::entity::effect::because("ATTACK", || {
+                player.add_effect_with_source(Self::poison(state), this)
+            });
         }
     }
 

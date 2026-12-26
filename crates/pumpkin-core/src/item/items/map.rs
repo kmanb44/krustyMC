@@ -58,12 +58,25 @@ impl ItemBehaviour for MapItem {
             pos.z.floor() as i32,
             0, // Default scale
         );
+        let _ = server.plugin_manager.fire_blocking(
+            &server,
+            crate::plugin::server::map_initialize::MapInitializeEvent::new(map_id),
+        );
 
         let mut filled_map = ItemStack::new(1, &Item::FILLED_MAP);
         filled_map.patch.push((
             DataComponent::MapId,
             Some(MapIdImpl { id: map_id }.to_dyn()),
         ));
+        if let Some(event) =
+            crate::plugin::api::events::small::Small::MapFilled.ask(&player.world(), |event| {
+                event.entity = Some(player.entity_id());
+                event.item = hand_stack.clone();
+                event.second_item = filled_map.clone();
+            })
+        {
+            filled_map = event.second_item;
+        }
 
         let slot_index = match hand {
             Hand::Right => inventory.get_selected_slot() as usize,

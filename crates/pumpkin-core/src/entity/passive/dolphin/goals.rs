@@ -288,18 +288,20 @@ impl DolphinSwimWithPlayerGoal {
         if let Some(player) = self.player.as_ref().and_then(Weak::upgrade)
             && let Some(player) = player.get_player()
         {
-            player.add_effect_with_source(
-                Effect {
-                    effect_type: &StatusEffect::DOLPHINS_GRACE,
-                    duration: 100,
-                    amplifier: 0,
-                    ambient: false,
-                    show_particles: true,
-                    show_icon: true,
-                    blend: false,
-                },
-                source,
-            );
+            crate::entity::effect::because("DOLPHIN", || {
+                player.add_effect_with_source(
+                    Effect {
+                        effect_type: &StatusEffect::DOLPHINS_GRACE,
+                        duration: 100,
+                        amplifier: 0,
+                        ambient: false,
+                        show_particles: true,
+                        show_icon: true,
+                        blend: false,
+                    },
+                    source,
+                )
+            });
         }
     }
 }
@@ -523,17 +525,6 @@ fn drop_item(mob: &dyn Mob) -> bool {
     }
     let entity = mob.get_entity();
     let world = entity.world.load();
-    let mut event = crate::plugin::api::events::entity::entity_drop_item::EntityDropItemEvent::new(
-        entity.entity_id,
-        stack.item.registry_key.to_string(),
-        stack.item_count,
-    );
-    if let Some(server) = world.server.upgrade() {
-        event = server.plugin_manager.fire_blocking(&server, event);
-    }
-    if event.cancelled {
-        return false;
-    }
     let mut rng = mob.get_random();
     let direction = rng.random::<f32>() * std::f32::consts::TAU;
     let spread = 0.02 * rng.random::<f32>();
@@ -562,7 +553,7 @@ fn drop_item(mob: &dyn Mob) -> bool {
         40,
     );
     item.set_thrower(entity.entity_uuid);
-    if !world.spawn_entity(Arc::new(item)) {
+    if !entity.drop_item_entity(item) {
         return false;
     }
     mob.get_mob_entity()

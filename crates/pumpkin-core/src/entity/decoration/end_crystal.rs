@@ -14,6 +14,7 @@ pub struct EndCrystalEntity {
     beam_target: Mutex<Option<BlockPos>>,
     show_bottom: AtomicBool,
     invulnerable: AtomicBool,
+    exploding: AtomicBool,
 }
 
 impl EndCrystalEntity {
@@ -25,6 +26,7 @@ impl EndCrystalEntity {
             beam_target: Mutex::new(None),
             show_bottom: AtomicBool::new(false),
             invulnerable: AtomicBool::new(false),
+            exploding: AtomicBool::new(false),
         }
     }
 
@@ -89,26 +91,31 @@ impl EntityBase for EndCrystalEntity {
         _source: Option<&dyn EntityBase>,
         cause: Option<&dyn EntityBase>,
     ) -> bool {
-        if self.is_invulnerable() {
+        if self.is_invulnerable() || self.exploding.swap(true, Ordering::Relaxed) {
             return false;
         }
 
-        self.entity.remove();
         let world = self.entity.world.load();
         if !damage_type.has_tag(&tag::DamageType::MINECRAFT_IS_EXPLOSION) {
             let pos = self.entity.pos.load();
             let cause =
                 cause.and_then(|cause| world.get_entity_by_id(cause.get_entity().entity_id));
+            let Some((power, fire)) = world.prime_explosion(&self.entity, 6.0, false) else {
+                self.exploding.store(false, Ordering::Relaxed);
+                return false;
+            };
             let explosion = Explosion::new(
-                6.0,
+                power,
                 pos,
                 world.get_block_interaction(ExplosionInteraction::Block),
             )
-            .with_source(self);
+            .with_source(self)
+            .with_fire(fire);
             // Without an attacker nobody gets the credit.
             world.run_explosion(&explosion.with_indirect_source(cause));
         }
 
+        self.entity.remove();
         if let Some(ref fight_mutex) = world.dragon_fight
             && let Ok(mut fight) = fight_mutex.lock()
         {

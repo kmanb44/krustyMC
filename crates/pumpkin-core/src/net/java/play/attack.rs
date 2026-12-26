@@ -46,6 +46,7 @@ impl JavaClient {
                 ActionType::Attack,
                 None,
                 player_entity.is_sneaking(),
+                pumpkin_util::Hand::Right,
             ),
         );
         let config = &server.advanced_config.pvp;

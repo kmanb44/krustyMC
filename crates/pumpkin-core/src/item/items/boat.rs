@@ -180,6 +180,16 @@ impl ItemBehaviour for BoatItem {
             boat_entity.as_ref(),
             Some(player),
         );
+        if !crate::plugin::api::events::small::may_place(
+            &world,
+            player,
+            boat_entity.clone(),
+            item,
+            hit.block_pos,
+            hit.direction,
+        ) {
+            return;
+        }
         world.spawn_entity(boat_entity);
         world.emit_game_event(GameEvent::EntityPlace.name(), hit_vec);
 

@@ -20,6 +20,7 @@ use pumpkin_util::math::position::BlockPos;
 use pumpkin_util::math::{vector2::Vector2, vector3::Vector3};
 use pumpkin_world::{tick::TickPriority, world::BlockFlags};
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 
 pub struct FlowingLava;
 
@@ -80,7 +81,12 @@ impl FlowingLava {
             && (z & 15 != 15 || loaded(x, z + 1))
     }
 
-    fn ignite_fire_if_possible(world: &Arc<World>, fire_pos: &BlockPos, state_pos: &BlockPos) {
+    fn ignite_fire_if_possible(
+        world: &Arc<World>,
+        lava_pos: &BlockPos,
+        fire_pos: &BlockPos,
+        state_pos: &BlockPos,
+    ) {
         if !Self::can_resolve_fire_state_without_loading(world, state_pos) {
             return;
         }
@@ -90,7 +96,9 @@ impl FlowingLava {
         } else {
             FireBlock.get_state_for_position(world.as_ref(), &Block::FIRE, state_pos)
         };
-        world.set_block_state(fire_pos, fire_state_id, BlockFlags::NOTIFY_ALL);
+        if world.may_ignite(*fire_pos, "LAVA", None, Some(*lava_pos)) {
+            world.set_block_state(fire_pos, fire_state_id, BlockFlags::NOTIFY_ALL);
+        }
     }
 
     fn receive_neighbor_fluids(world: &Arc<World>, block_pos: &BlockPos) -> bool {
@@ -119,29 +127,15 @@ impl FlowingLava {
                 } else {
                     Block::COBBLESTONE
                 };
-                world.set_block_state(block_pos, block.default_state.id, BlockFlags::NOTIFY_ALL);
-                world.sync_world_event(WorldEvent::LavaFizz, *block_pos, 0);
+                if world.form_block(block_pos, block.default_state.id) {
+                    world.sync_world_event(WorldEvent::LavaFizz, *block_pos, 0);
+                }
                 return false;
             }
             if below_is_soul_soil && world.get_block(&neighbor_pos) == &Block::BLUE_ICE {
-                if let Some(server) = world.server.upgrade() {
-                    let mut event =
-                        crate::plugin::api::events::block::block_form::BlockFormEvent::new(
-                            world.clone(),
-                            *block_pos,
-                            &Block::BASALT,
-                        );
-                    event = server.plugin_manager.fire_blocking(&server, event);
-                    if event.cancelled {
-                        return false;
-                    }
+                if world.form_block(block_pos, Block::BASALT.default_state.id) {
+                    world.sync_world_event(WorldEvent::LavaFizz, *block_pos, 0);
                 }
-                world.set_block_state(
-                    block_pos,
-                    Block::BASALT.default_state.id,
-                    BlockFlags::NOTIFY_ALL,
-                );
-                world.sync_world_event(WorldEvent::LavaFizz, *block_pos, 0);
                 return false;
             }
         }
@@ -185,7 +179,15 @@ impl FluidBehaviour for FlowingLava {
     fn on_entity_collision(&self, entity: &dyn EntityBase) {
         let base_entity = entity.get_entity();
         if !base_entity.is_fire_immune() {
-            entity.set_on_fire_for(15.0);
+            if base_entity.fire_ticks.load(Ordering::Relaxed) > 0 {
+                // Bukkit has an event for catching fire, not for burning on.
+                base_entity.fire_ticks.fetch_max(300, Ordering::Relaxed);
+            } else {
+                entity.ignite(
+                    15.0,
+                    Some(crate::entity::Igniter::Block(base_entity.block_pos.load())),
+                );
+            }
 
             // Also apply lava damage
             base_entity.damage(entity, 4.0, DamageType::LAVA);
@@ -215,7 +217,7 @@ impl FluidBehaviour for FlowingLava {
                 let (block, state) = BlockState::from_id_with_block(state_id);
                 if state.is_air() {
                     if Self::has_flammable_neighbours(world, &test_pos) {
-                        Self::ignite_fire_if_possible(world, &test_pos, &test_pos);
+                        Self::ignite_fire_if_possible(world, block_pos, &test_pos, &test_pos);
                         return;
                     }
                 } else if block.has_tag(&tag::Block::MINECRAFT_BLOCKS_LAVA_FIRE_SPREAD) {
@@ -240,7 +242,7 @@ impl FluidBehaviour for FlowingLava {
                         .get_block_state_if_loaded(&above_pos)
                         .is_some_and(BlockState::is_air)
                 {
-                    Self::ignite_fire_if_possible(world, &above_pos, &test_pos);
+                    Self::ignite_fire_if_possible(world, block_pos, &above_pos, &test_pos);
                 }
             }
         }
@@ -274,8 +276,9 @@ impl FlowingFluid for FlowingLava {
         if new_props.level == Level::L8 && new_props.falling == Falling::True {
             // Stone creation when lava meets water
             if block == &Block::WATER {
-                world.set_block_state(pos, Block::STONE.default_state.id, BlockFlags::NOTIFY_ALL);
-                world.sync_world_event(WorldEvent::LavaFizz, *pos, 0);
+                if world.form_block(pos, Block::STONE.default_state.id) {
+                    world.sync_world_event(WorldEvent::LavaFizz, *pos, 0);
+                }
                 return;
             }
         }

@@ -58,6 +58,9 @@ pub struct ResultSlot {
     pub result: Arc<Mutex<ItemStack>>,
     /// Provider for dynamic recipes.
     pub recipe_provider: Option<Arc<dyn RecipeProvider>>,
+    /// What plugins made of the result, and the grid they saw. It holds for as long as the grid has the same
+    /// items (counts aside), so crafting in bulk keeps giving it.
+    pub plugin_result: Mutex<Option<(Vec<ItemStack>, ItemStack)>>,
 }
 
 pub struct RecipeResult {
@@ -1077,6 +1080,7 @@ impl ResultSlot {
             id: AtomicU8::new(0),
             result: Arc::new(Mutex::new(ItemStack::EMPTY.clone())),
             recipe_provider: provider,
+            plugin_result: Mutex::new(None),
         }
     }
 
@@ -1084,11 +1088,32 @@ impl ResultSlot {
         match_crafting_recipe(&*self.inventory, self.recipe_provider.as_deref())
     }
 
+    fn grid(&self) -> Vec<ItemStack> {
+        (0..self.inventory.size())
+            .map(|slot| self.inventory.get_stack(slot))
+            .collect()
+    }
+
     fn refill_output(&self) -> ItemStack {
-        let result = self.match_recipe().map_or_else(
-            || ItemStack::EMPTY.clone(),
-            |matched| matched.to_item_stack(),
-        );
+        let grid = self.grid();
+        let plugin_result = self
+            .plugin_result
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .as_ref()
+            .filter(|(seen, _)| {
+                seen.iter().zip(&grid).all(|(a, b)| {
+                    a.is_empty() == b.is_empty()
+                        && (a.is_empty() || a.are_items_and_components_equal(b))
+                })
+            })
+            .map(|(_, result)| result.clone());
+        let result = plugin_result.unwrap_or_else(|| {
+            self.match_recipe().map_or_else(
+                || ItemStack::EMPTY.clone(),
+                |matched| matched.to_item_stack(),
+            )
+        });
         *self
             .result
             .lock()
@@ -1098,6 +1123,22 @@ impl ResultSlot {
 }
 
 impl Slot for ResultSlot {
+    fn set_by_plugin(&self, stack: ItemStack) {
+        *self
+            .plugin_result
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some((self.grid(), stack));
+        self.refill_output();
+    }
+
+    fn forget_plugin_result(&self) {
+        *self
+            .plugin_result
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+        self.refill_output();
+    }
+
     fn get_inventory(&self) -> Arc<dyn Inventory> {
         self.inventory.clone()
     }
@@ -1146,6 +1187,8 @@ impl Slot for ResultSlot {
                 }
             }
         }
+        // Recompute now, like vanilla: loops such as Ctrl+Q's throw-all stop on the new result.
+        self.refill_output();
         self.mark_dirty();
     }
     fn can_insert(&self, _stack: &ItemStack) -> bool {
@@ -1457,6 +1500,23 @@ mod tests {
 
     fn refresh_result(handler: &CraftingTableScreenHandler) {
         handler.get_behaviour().slots[0].set_stack(ItemStack::EMPTY.clone());
+    }
+
+    #[test]
+    fn plugin_result_holds_while_the_grid_has_the_same_items() {
+        let (handler, _, player) = test_handler();
+        set_slot(&handler, 1, ItemStack::new(2, &Item::OAK_LOG));
+        let result = handler.get_behaviour().slots[0].clone();
+        result.set_by_plugin(ItemStack::new(3, &Item::DIAMOND));
+        assert_eq!(result.get_stack().item.id, Item::DIAMOND.id);
+        result.on_take_item(&player, &result.get_stack());
+        assert_eq!(grid_stack(&handler, 1).item_count, 1);
+        assert_eq!(result.get_stack().item.id, Item::DIAMOND.id, "second craft");
+        result.on_take_item(&player, &result.get_stack());
+        assert!(result.get_stack().is_empty(), "nothing left to craft from");
+        set_slot(&handler, 1, ItemStack::new(1, &Item::OAK_LOG));
+        result.forget_plugin_result();
+        assert_eq!(result.get_stack().item.id, Item::OAK_PLANKS.id);
     }
 
     fn place_cake(handler: &CraftingTableScreenHandler) {

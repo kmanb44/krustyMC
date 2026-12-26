@@ -52,7 +52,9 @@ pub fn create(speed_modifier: f32) -> OneShot {
             let Some(poi_type) = poi_type else {
                 return true;
             };
-            let Some(dimension) = Dimension::from_name(tick.world.dimension.minecraft_name) else {
+            let Some(dimension) =
+                crate::world::dimension_by_name(tick.world.dimension.minecraft_name)
+            else {
                 return true;
             };
             let nearby_entity = {

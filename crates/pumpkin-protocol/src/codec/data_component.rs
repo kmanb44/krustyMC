@@ -943,8 +943,46 @@ impl DataComponentCodec<Self> for RarityImpl {
     }
 }
 
-#[allow(clippy::too_many_lines)]
+/// Components such as bundles and containers hold item stacks that carry components again;
+/// bounding the nesting keeps a crafted packet from overflowing the stack.
+const MAX_COMPONENT_NESTING_DEPTH: u32 = 16;
+
+thread_local! {
+    static COMPONENT_NESTING_DEPTH: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+struct ComponentDepthGuard;
+
+impl ComponentDepthGuard {
+    fn enter() -> Result<Self, ReadingError> {
+        COMPONENT_NESTING_DEPTH.with(|depth| {
+            if depth.get() >= MAX_COMPONENT_NESTING_DEPTH {
+                return Err(ReadingError::Message(
+                    "Data components are nested too deeply".into(),
+                ));
+            }
+            depth.set(depth.get() + 1);
+            Ok(Self)
+        })
+    }
+}
+
+impl Drop for ComponentDepthGuard {
+    fn drop(&mut self) {
+        COMPONENT_NESTING_DEPTH.with(|depth| depth.set(depth.get() - 1));
+    }
+}
+
 pub fn deserialize(
+    id: DataComponent,
+    seq: &mut impl NetworkReadExt,
+) -> Result<Box<dyn DataComponentImpl>, ReadingError> {
+    let _guard = ComponentDepthGuard::enter()?;
+    deserialize_component(id, seq)
+}
+
+#[allow(clippy::too_many_lines)]
+fn deserialize_component(
     id: DataComponent,
     seq: &mut impl NetworkReadExt,
 ) -> Result<Box<dyn DataComponentImpl>, ReadingError> {
@@ -3056,23 +3094,53 @@ impl DataComponentCodec<Self> for BannerPatternsImpl {
     fn serialize(&self, seq: &mut impl NetworkWriteExt) -> Result<(), WritingError> {
         seq.write_var_int(&VarInt::from(self.layers.len() as i32))?;
         for layer in &self.layers {
-            seq.write_var_int(&VarInt(0))?;
+            if let Some(pattern) =
+                pumpkin_data::banner_pattern::BannerPattern::from_name(&layer.pattern)
+            {
+                seq.write_var_int(&VarInt::from(pattern.id() as i32 + 1))?;
+            } else {
+                seq.write_var_int(&VarInt(0))?;
+                seq.write_string(&layer.pattern)?;
+                seq.write_string("")?;
+            }
             seq.write_var_int(&VarInt::from(layer.color.id() as i32))?;
         }
         Ok(())
     }
 
     fn deserialize(seq: &mut impl NetworkReadExt) -> Result<Self, ReadingError> {
-        let len = read_count(seq, usize::MAX)?;
+        const MAX_LAYERS: usize = 64;
+        let len = read_count(seq, MAX_LAYERS)?;
         let mut layers = Vec::with_capacity(len.min(MAX_INITIAL_COLLECTION_SIZE));
         for _ in 0..len {
-            let _pattern = seq.get_var_int()?.0;
-            let color_id = seq.get_var_int()?.0 as u8;
-            let color = pumpkin_data::dye_color::DyeColor::by_id(color_id).unwrap_or_default();
-            layers.push(pumpkin_data::data_component_impl::BannerPatternLayer {
-                pattern: String::new(),
-                color,
-            });
+            let holder_id = seq.get_var_int()?.0;
+            let pattern = if holder_id == 0 {
+                let asset_id = seq.get_str()?.to_string();
+                let _translation_key = seq.get_str()?;
+                asset_id
+            } else {
+                let registry_id = holder_id
+                    .checked_sub(1)
+                    .and_then(|id| usize::try_from(id).ok())
+                    .ok_or_else(|| {
+                        ReadingError::Message(format!(
+                            "Invalid BannerPattern holder id {holder_id}"
+                        ))
+                    })?;
+                pumpkin_data::banner_pattern::BannerPattern::all()
+                    .get(registry_id)
+                    .map(|p| p.asset_id().to_string())
+                    .ok_or_else(|| {
+                        ReadingError::Message(format!(
+                            "Unknown BannerPattern registry id {registry_id}"
+                        ))
+                    })?
+            };
+            let color = u8::try_from(seq.get_var_int()?.0)
+                .ok()
+                .and_then(pumpkin_data::dye_color::DyeColor::by_id)
+                .ok_or_else(|| ReadingError::Message("Invalid DyeColor id".to_string()))?;
+            layers.push(pumpkin_data::data_component_impl::BannerPatternLayer { pattern, color });
         }
         Ok(Self { layers })
     }
@@ -3127,10 +3195,22 @@ impl DataComponentCodec<Self> for PotDecorationsImpl {
 
 impl DataComponentCodec<Self> for ContainerImpl {
     fn serialize(&self, seq: &mut impl NetworkWriteExt) -> Result<(), WritingError> {
-        seq.write_var_int(&VarInt::from(self.items.len() as i32))?;
-        for (_slot, stack) in &self.items {
-            seq.write_bool(true)?;
-            serialize_item_stack_template(stack, seq)?;
+        // One Optional per slot up to the last filled one, so items keep their slots.
+        let len = self
+            .items
+            .iter()
+            .map(|(slot, _)| usize::from(*slot) + 1)
+            .max()
+            .unwrap_or(0);
+        seq.write_var_int(&VarInt::from(len as i32))?;
+        for slot in 0..len {
+            match self.items.iter().find(|(s, _)| usize::from(*s) == slot) {
+                Some((_, stack)) => {
+                    seq.write_bool(true)?;
+                    serialize_item_stack_template(stack, seq)?;
+                }
+                None => seq.write_bool(false)?,
+            }
         }
         Ok(())
     }
@@ -3649,6 +3729,18 @@ impl DataComponentCodec<Self> for WaxedImpl {
 mod tests {
     use super::*;
 
+    #[test]
+    fn deeply_nested_bundles_are_rejected_without_overflowing_the_stack() {
+        let mut bytes = vec![1]; // one bundle entry
+        for _ in 0..5000 {
+            bytes.push(pumpkin_data::item::Item::STONE.id as u8);
+            bytes.extend_from_slice(&[1, 1, 0, DataComponent::BundleContents as u8, 1]);
+        }
+        let mut reader = bytes.as_slice();
+        assert!(deserialize(DataComponent::BundleContents, &mut reader).is_err());
+        COMPONENT_NESTING_DEPTH.with(|depth| assert_eq!(depth.get(), 0));
+    }
+
     fn textured_profile() -> ProfileImpl {
         ProfileImpl {
             name: Some("Notch".to_string()),
@@ -3677,6 +3769,21 @@ mod tests {
         bytes.push(0); // no signature
         bytes.extend_from_slice(&[0, 0, 0, 0]); // no texture, cape, elytra, model
         bytes
+    }
+
+    #[test]
+    fn container_matches_vanilla_wire_format() {
+        // Vanilla: 2 slots, slot 0 empty, slot 1 = item 1 x3 with max_stack_size (id 1) = 16, no
+        // length prefix before the component value.
+        let wire = [2, 0, 1, 1, 3, 1, 0, 1, 16];
+        let mut slice = &wire[..];
+        let decoded = ContainerImpl::deserialize(&mut slice).unwrap();
+        assert!(slice.is_empty(), "{} trailing bytes", slice.len());
+        assert_eq!(decoded.items.len(), 1);
+        assert_eq!(decoded.items[0].0, 1);
+        let mut encoded = Vec::new();
+        decoded.serialize(&mut encoded).unwrap();
+        assert_eq!(encoded, wire);
     }
 
     #[test]
@@ -3997,5 +4104,27 @@ mod tests {
             pages: vec![pumpkin_util::text::TextComponent::text("Page 1")],
             resolved: true,
         });
+
+        let banner_patterns = BannerPatternsImpl {
+            layers: vec![
+                pumpkin_data::data_component_impl::BannerPatternLayer {
+                    pattern: pumpkin_data::banner_pattern::BannerPattern::Rhombus
+                        .asset_id()
+                        .to_string(),
+                    color: pumpkin_data::dye_color::DyeColor::Cyan,
+                },
+                pumpkin_data::data_component_impl::BannerPatternLayer {
+                    pattern: pumpkin_data::banner_pattern::BannerPattern::Border
+                        .asset_id()
+                        .to_string(),
+                    color: pumpkin_data::dye_color::DyeColor::Black,
+                },
+            ],
+        };
+        roundtrip(&banner_patterns);
+        let mut banner_bytes = Vec::new();
+        banner_patterns.serialize(&mut banner_bytes).unwrap();
+        // 2 layers: (rhombus id+1 = 24, cyan = 9), (border id+1 = 2, black = 15).
+        assert_eq!(banner_bytes, [2, 24, 9, 2, 15]);
     }
 }

@@ -9,6 +9,9 @@ pub struct VehicleBlockCollisionEvent {
     pub vehicle_id: i32,
     /// Position of the collided block.
     pub block_pos: BlockPos,
+
+    /// How fast the vehicle wanted to move.
+    pub velocity: pumpkin_util::math::vector3::Vector3<f64>,
 }
 
 impl VehicleBlockCollisionEvent {
@@ -17,6 +20,7 @@ impl VehicleBlockCollisionEvent {
         Self {
             vehicle_id,
             block_pos,
+            velocity: pumpkin_util::math::vector3::Vector3::new(0.0, 0.0, 0.0),
             cancelled: false,
         }
     }

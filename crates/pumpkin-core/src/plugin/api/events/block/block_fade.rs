@@ -17,6 +17,9 @@ pub struct BlockFadeEvent {
 
     /// The block fading.
     pub block: &'static Block,
+
+    /// What it becomes.
+    pub new_state_id: pumpkin_data::BlockStateId,
 }
 
 impl BlockFadeEvent {
@@ -26,6 +29,7 @@ impl BlockFadeEvent {
             world,
             block_pos,
             block,
+            new_state_id: pumpkin_data::BlockStateId::AIR,
             cancelled: false,
         }
     }

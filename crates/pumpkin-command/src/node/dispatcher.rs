@@ -33,7 +33,7 @@ pub const USAGE_OR: &str = "|";
 /// Thrown when redirection could not be resolved.
 /// This shouldn't happen, and only happens when the command is incorrectly configured.
 pub const UNRESOLVED_REDIRECT: LiteralCommandErrorType =
-    LiteralCommandErrorType::new("Could not resolve redirect to node");
+    LiteralCommandErrorType::new("pumpkin:command.unresolved_redirect");
 
 /// Represents the result of parsing.
 pub struct ParsingResult<'a, S: CommandSource = DummySource> {
@@ -540,6 +540,7 @@ impl<S: CommandSource> CommandDispatcher<S> {
         let output = self.execute_input(input, source);
 
         if let Err(error) = output {
+            tracing::info!("Command /{input} failed");
             Self::send_error_to_source(source, error, input);
         }
     }
@@ -547,13 +548,35 @@ impl<S: CommandSource> CommandDispatcher<S> {
     /// Sends a command error to the provided source.
     /// This also shows the contextual information
     /// leading up to the error if necessary.
-    #[expect(deprecated)]
     pub fn send_error_to_source(
         source: &impl CommandSource,
         error: CommandSyntaxError,
         command: &str,
     ) {
-        source.send_message(error.message.color(Color::Named(NamedColor::Red)));
+        let (message, context) = Self::describe_error(error, command);
+        if source.asks_about_errors() {
+            let mut whole = TextComponent::empty().add_child(message);
+            if let Some(context) = context {
+                whole = whole.add_text("\n").add_child(context);
+            }
+            if let Some(whole) = source.ask_about_error(command, whole) {
+                source.send_message(whole);
+            }
+            return;
+        }
+        source.send_message(message);
+        if let Some(context) = context {
+            source.send_error(context);
+        }
+    }
+
+    /// The error and, if known, the part of the command it is about.
+    #[expect(deprecated)]
+    fn describe_error(
+        error: CommandSyntaxError,
+        command: &str,
+    ) -> (TextComponent, Option<TextComponent>) {
+        let message = error.message.color(Color::Named(NamedColor::Red));
 
         if let Some(context) = error.context {
             let i = context.input.len().min(context.cursor);
@@ -588,8 +611,9 @@ impl<S: CommandSource> CommandDispatcher<S> {
                     .italic(),
             );
 
-            source.send_error(error_text);
+            return (message, Some(error_text));
         }
+        (message, None)
     }
 
     /// Returns a new [`Suggestions`] structure

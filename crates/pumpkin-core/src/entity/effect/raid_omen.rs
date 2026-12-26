@@ -19,12 +19,13 @@ impl MobEffect for RaidOmenMobEffect {
         let Some(raid_pos) = player.get_raid_omen_position() else {
             return true;
         };
-        let triggered = world
-            .raids
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .create_or_extend_raid(&player, raid_pos, &world, Some(amplifier))
-            .is_some_and(|(_, triggered)| triggered);
+        let triggered = !world.refuses_raid(&player, &raid_pos)
+            && world
+                .raids
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .create_or_extend_raid(&player, raid_pos, &world, Some(amplifier))
+                .is_some_and(|(_, triggered)| triggered);
         if triggered {
             player.increment_custom_stat(pumpkin_data::statistic::CustomStatistic::RaidTrigger, 1);
         }

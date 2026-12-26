@@ -24,6 +24,8 @@ use pumpkin_protocol::codec::recipe::DynamicRecipe;
 use pumpkin_protocol::java::server::play::SlotActionType;
 
 pub struct StonecutterRecipeChoice {
+    /// None for the built-in ones, which have no id here.
+    pub recipe_id: Option<String>,
     pub result_id: String,
     pub count: u8,
     pub components: &'static [(DataComponent, &'static dyn DataComponentImpl)],
@@ -60,6 +62,7 @@ pub fn get_stonecutter_recipes(
     for r in RECIPES_STONECUTTING {
         if r.ingredient.match_item(item) {
             results.push(StonecutterRecipeChoice {
+                recipe_id: None,
                 result_id: r.result.id.to_string(),
                 count: r.result.count,
                 components: r.result.components,
@@ -72,6 +75,7 @@ pub fn get_stonecutter_recipes(
                 && r.ingredient.match_item(item)
             {
                 results.push(StonecutterRecipeChoice {
+                    recipe_id: Some(r.recipe_id),
                     result_id: r.result.item_id,
                     count: r.result.count,
                     components: &[],
@@ -205,6 +209,17 @@ impl StonecutterScreenHandler {
         self.state.slots_changed();
         self.state
             .setup_result_slot(self.state.selected_recipe_index.load(Ordering::Relaxed));
+    }
+
+    /// The chosen recipe, when it comes from a plugin or datapack.
+    #[must_use]
+    pub fn selected_recipe_id(&self) -> Option<String> {
+        let index =
+            usize::try_from(self.state.selected_recipe_index.load(Ordering::Relaxed)).ok()?;
+        self.get_available_recipes(&self.input_inventory.get_stack(0))
+            .into_iter()
+            .nth(index)?
+            .recipe_id
     }
 
     pub fn set_selected_recipe(&self, index: u8) {

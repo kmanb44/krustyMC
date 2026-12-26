@@ -1,11 +1,22 @@
 use crate::entity::player::Player;
 use dashmap::DashMap;
 use pumpkin_data::dimension::Dimension;
+use pumpkin_nbt::{compound::NbtCompound, tag::NbtTag};
+use pumpkin_protocol::{
+    codec::var_int::VarInt,
+    java::client::play::{CMapItemData, MapIcon, MapPatch},
+};
 use pumpkin_util::math::{position::BlockPos, vector2::Vector2};
+use pumpkin_util::text::TextComponent;
+use std::collections::HashSet;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 pub struct MapManager {
     pub maps: DashMap<i32, Arc<Mutex<MapData>>>,
+    /// Thunder Aces: maps were memory-only and went blank on every restart. They are kept in
+    /// `<world>/data/minecraft/maps/map_<id>.dat` and loaded on first use.
+    folder: Option<PathBuf>,
 }
 
 impl Default for MapManager {
@@ -19,12 +30,88 @@ impl MapManager {
     pub fn new() -> Self {
         Self {
             maps: DashMap::new(),
+            folder: None,
         }
     }
 
     #[must_use]
+    pub fn with_world_folder(world: PathBuf) -> Self {
+        Self {
+            maps: DashMap::new(),
+            folder: Some(world.join("data").join("minecraft").join("maps")),
+        }
+    }
+
+    fn map_path(&self, id: i32) -> Option<PathBuf> {
+        self.folder
+            .as_ref()
+            .map(|f| f.join(format!("map_{id}.dat")))
+    }
+
+    #[must_use]
     pub fn get_map(&self, id: i32) -> Option<Arc<Mutex<MapData>>> {
-        self.maps.get(&id).map(|m| m.clone())
+        if let Some(map) = self.maps.get(&id) {
+            return Some(map.clone());
+        }
+        let file = std::fs::File::open(self.map_path(id)?).ok()?;
+        let nbt = match pumpkin_nbt::nbt_compress::read_gzip_compound_tag(file) {
+            Ok(nbt) => nbt,
+            Err(err) => {
+                tracing::warn!("Failed to read map {id}: {err}");
+                return None;
+            }
+        };
+        let data = MapData::from_nbt(nbt.get_compound("data").unwrap_or(&nbt))?;
+        Some(
+            self.maps
+                .entry(id)
+                .or_insert_with(|| Arc::new(Mutex::new(data)))
+                .clone(),
+        )
+    }
+
+    /// Writes every map changed since the last save.
+    pub fn save_changed(&self) {
+        let Some(folder) = &self.folder else {
+            return;
+        };
+        // Collect first so no file I/O happens while the map table is locked.
+        let changed: Vec<(i32, Arc<Mutex<MapData>>, NbtCompound)> = self
+            .maps
+            .iter()
+            .filter_map(|entry| {
+                let mut map = entry
+                    .value()
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                if !map.needs_save {
+                    return None;
+                }
+                map.needs_save = false;
+                Some((*entry.key(), entry.value().clone(), map.to_nbt()))
+            })
+            .collect();
+        for (id, map, nbt) in changed {
+            let mut root = NbtCompound::new();
+            root.put_compound("data", nbt);
+            let path = folder.join(format!("map_{id}.dat"));
+            let result = std::fs::create_dir_all(folder)
+                .and_then(|()| std::fs::File::create(&path))
+                .map_err(|e| e.to_string())
+                .and_then(|file| {
+                    pumpkin_nbt::nbt_compress::write_gzip_compound_tag(
+                        root,
+                        std::io::BufWriter::new(file),
+                    )
+                    .map_err(|e| e.to_string())
+                });
+            if let Err(err) = result {
+                map.lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .needs_save = true;
+                tracing::warn!("Failed to save map {id}: {err}");
+            }
+        }
     }
 
     #[must_use]
@@ -50,8 +137,10 @@ pub struct MapData {
     pub center_z: i32,
     pub colors: Box<[u8; 128 * 128]>,
     pub decorations: Vec<MapDecoration>,
-    pub dirty: bool,
+    /// Players who have the current colors, by entity id; emptied when a color changes.
+    pub synced_players: HashSet<i32>,
     pub fully_updated: bool,
+    pub needs_save: bool,
 }
 
 impl MapData {
@@ -65,9 +154,108 @@ impl MapData {
             center_z: z,
             colors: Box::new([0; 128 * 128]),
             decorations: Vec::new(),
-            dirty: true,
+            synced_players: HashSet::new(),
             fully_updated: false,
+            needs_save: true,
         }
+    }
+
+    #[must_use]
+    pub fn to_nbt(&self) -> NbtCompound {
+        let mut nbt = NbtCompound::new();
+        nbt.put_string("dimension", self.dimension.minecraft_name.to_string());
+        nbt.put_int("xCenter", self.center_x);
+        nbt.put_int("zCenter", self.center_z);
+        nbt.put_byte("scale", self.scale);
+        nbt.put_bool("locked", self.locked);
+        nbt.put(
+            "colors",
+            NbtTag::ByteArray(self.colors.iter().map(|&c| c as i8).collect()),
+        );
+        let decorations = self
+            .decorations
+            .iter()
+            .map(|d| {
+                let mut c = NbtCompound::new();
+                c.put_int("type", d.icon_type);
+                c.put_byte("x", d.x);
+                c.put_byte("z", d.z);
+                c.put_byte("rot", d.direction);
+                if let Some(name) = &d.display_name {
+                    c.put_string("name", name.clone());
+                }
+                NbtTag::Compound(c)
+            })
+            .collect();
+        nbt.put_list("decorations", decorations);
+        nbt
+    }
+
+    #[must_use]
+    pub fn from_nbt(nbt: &NbtCompound) -> Option<Self> {
+        let dimension = crate::world::dimension_by_name(nbt.get_string("dimension")?)?.clone();
+        let mut map = Self::new(
+            dimension,
+            nbt.get_int("xCenter")?,
+            nbt.get_int("zCenter")?,
+            nbt.get_byte("scale").unwrap_or(0),
+        );
+        map.locked = nbt.get_bool("locked").unwrap_or(false);
+        if let Some(colors) = nbt.get_byte_array("colors")
+            && colors.len() == 128 * 128
+        {
+            for (dst, &src) in map.colors.iter_mut().zip(colors) {
+                *dst = src as u8;
+            }
+            map.fully_updated = true;
+        }
+        for tag in nbt.get_list("decorations").unwrap_or(&[]) {
+            if let NbtTag::Compound(c) = tag {
+                map.decorations.push(MapDecoration {
+                    icon_type: c.get_int("type").unwrap_or(0),
+                    x: c.get_byte("x").unwrap_or(0),
+                    z: c.get_byte("z").unwrap_or(0),
+                    direction: c.get_byte("rot").unwrap_or(8),
+                    display_name: c.get_string("name").map(str::to_string),
+                });
+            }
+        }
+        map.needs_save = false;
+        Some(map)
+    }
+
+    /// Sends the map with `icons` in front of its own, and the colors if `player` lacks them.
+    pub fn send_to(&mut self, map_id: i32, player: &Player, mut icons: Vec<MapIcon>) {
+        icons.extend(self.decorations.iter().map(|decoration| {
+            MapIcon {
+                icon_type: VarInt(decoration.icon_type),
+                x: decoration.x,
+                z: decoration.z,
+                direction: decoration.direction,
+                display_name: decoration
+                    .display_name
+                    .as_ref()
+                    .map(|name| TextComponent::text(name.clone())),
+            }
+        }));
+        let data = self
+            .synced_players
+            .insert(player.entity_id())
+            .then(|| MapPatch {
+                columns: 128,
+                rows: 128,
+                x: 0,
+                z: 0,
+                data: &*self.colors,
+            });
+        player.try_send_client_packet(&CMapItemData {
+            map_id: VarInt(map_id),
+            scale: self.scale,
+            tracking_position: true,
+            locked: self.locked,
+            icons: Some(&icons),
+            data,
+        });
     }
 
     pub fn set_color(&mut self, x: usize, z: usize, color: u8) {
@@ -75,7 +263,8 @@ impl MapData {
             let idx = z * 128 + x;
             if self.colors[idx] != color {
                 self.colors[idx] = color;
-                self.dirty = true;
+                self.synced_players.clear();
+                self.needs_save = true;
             }
         }
     }
@@ -188,7 +377,6 @@ pub fn resolve_map_post_processing(
                 new_map.locked = true;
                 *new_map.colors = *orig.colors;
                 new_map.decorations.clone_from(&orig.decorations);
-                new_map.dirty = true;
             }
         }
     }
@@ -197,4 +385,27 @@ pub fn resolve_map_post_processing(
         .retain(|(id, _)| *id != DataComponent::MapPostProcessing);
     stack.set_data_component(MapIdImpl { id: new_id });
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn map_nbt_round_trip() {
+        let mut map = MapData::new(Dimension::OVERWORLD, 100, -200, 2);
+        map.colors[5] = 200;
+        map.decorations.push(MapDecoration {
+            icon_type: 9,
+            x: 0,
+            z: 0,
+            direction: 8,
+            display_name: None,
+        });
+        let back = MapData::from_nbt(&map.to_nbt()).expect("round trip");
+        assert_eq!((back.center_x, back.center_z, back.scale), (100, -200, 2));
+        assert_eq!(back.colors[5], 200);
+        assert_eq!(back.decorations.len(), 1);
+        assert!(!back.needs_save);
+    }
 }

@@ -118,6 +118,8 @@ struct DispenseContext<'a> {
     world: &'a Arc<World>,
     position: &'a BlockPos,
     facing: Facing,
+    /// How fast a plainly dropped item flies.
+    velocity: Vector3<f64>,
 }
 
 fn triangle<R: Rng>(rng: &mut R, min: f64, max: f64) -> f64 {
@@ -291,12 +293,21 @@ impl BlockBehaviour for DispenserBlock {
                     world: args.world,
                     position: args.position,
                     facing: props.facing,
+                    velocity: Vector3::default(),
                 };
-                Self::dispense(&ctx, dispenser, &mut item);
+                Self::dispense(&ctx, dispenser, slot_index, &mut item);
                 dispenser.set_stack(slot_index, item);
             } else {
-                args.world
-                    .sync_world_event(WorldEvent::SoundDispenserFail, *args.position, 0);
+                let audible = crate::plugin::api::events::small::Small::DispenseFail
+                    .ask(args.world, |event| {
+                        event.block_pos = *args.position;
+                        event.flag = true;
+                    })
+                    .is_none_or(|event| event.flag);
+                if audible {
+                    args.world
+                        .sync_world_event(WorldEvent::SoundDispenserFail, *args.position, 0);
+                }
                 args.world.emit_game_event(
                     GameEvent::BlockActivate.name(),
                     args.position.to_centered_f64(),
@@ -331,11 +342,20 @@ impl From<bool> for DispenseResult {
 }
 
 impl DispenserBlock {
-    fn dispense(ctx: &DispenseContext<'_>, dispenser: &DispenserBlockEntity, item: &mut ItemStack) {
+    fn dispense(
+        ctx: &DispenseContext<'_>,
+        dispenser: &DispenserBlockEntity,
+        slot: usize,
+        item: &mut ItemStack,
+    ) {
         let mut event = crate::plugin::api::events::block::block_dispense::BlockDispenseEvent::new(
+            ctx.world.clone(),
             *ctx.position,
-            item.item.registry_key.to_string(),
+            item.copy_with_count(1),
+            Self::drop_velocity(ctx),
         );
+        event.slot = slot;
+        event.count = item.item_count;
         if let Some(server) = ctx.world.server.upgrade() {
             event = server.plugin_manager.fire_blocking(&server, event);
         }
@@ -344,7 +364,19 @@ impl DispenserBlock {
                 .sync_world_event(WorldEvent::SoundDispenserFail, *ctx.position, 0);
             return;
         }
-
+        let ctx = &DispenseContext {
+            velocity: event.velocity,
+            ..*ctx
+        };
+        if !event.item.are_equal(&item.copy_with_count(1)) {
+            // The plugin's item takes the place of one of ours.
+            item.decrement(1);
+            let mut replacement = event.item;
+            if !replacement.is_empty() {
+                Self::run_behaviors(ctx, dispenser, &mut replacement);
+            }
+            return;
+        }
         Self::run_behaviors(ctx, dispenser, item);
     }
 
@@ -974,7 +1006,7 @@ impl DispenserBlock {
         let ignited = if Self::try_ignite_explosive_entities(ctx.world, &front) {
             true
         } else if front_block == &Block::TNT {
-            TNTBlock::prime(ctx.world, &front)
+            TNTBlock::prime(ctx.world, &front, "DISPENSER", None)
         } else {
             Ignition::ignite_block(
                 |world: Arc<World>, pos: BlockPos, new_state_id: BlockStateId| {
@@ -984,6 +1016,9 @@ impl DispenserBlock {
                 front,
                 front,
                 front_block,
+                "FLINT_AND_STEEL",
+                None,
+                Some(*ctx.position),
             )
         };
 
@@ -1195,7 +1230,7 @@ impl DispenserBlock {
                 }
             }
 
-            if !shearable.shear(SoundCategory::Blocks, tool) {
+            if !shearable.shear(SoundCategory::Blocks, shearable.shearing_drops(tool)) {
                 continue;
             }
             ctx.world
@@ -1429,17 +1464,32 @@ impl DispenserBlock {
                 continue;
             }
 
-            let mut equipment = living
-                .entity_equipment
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            if !equipment.get(slot).is_empty() {
+            let equipment = || {
+                living
+                    .entity_equipment
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+            };
+            if !equipment().get(slot).is_empty() {
                 continue;
             }
 
-            let stack = item.split(1);
-            equipment.put(slot, stack.clone());
-            drop(equipment);
+            let mut stack = item.copy_with_count(1);
+            if let Some(server) = ctx.world.server.upgrade() {
+                let mut event = crate::plugin::api::events::block::block_dispense_armor::BlockDispenseArmorEvent::new(
+                    *ctx.position,
+                    ctx.world.clone(),
+                    entity.clone(),
+                    stack,
+                );
+                event = server.plugin_manager.fire_blocking(&server, event);
+                if event.cancelled {
+                    return false;
+                }
+                stack = event.item;
+            }
+            item.decrement(1);
+            equipment().put(slot, stack.clone());
 
             living.send_equipment_changes(&[(slot.clone(), stack)]);
             let pos = entity.get_entity().pos.load();
@@ -1494,6 +1544,17 @@ impl DispenserBlock {
         Self::eject_item(ctx, drop_item);
     }
 
+    fn drop_velocity(ctx: &DispenseContext<'_>) -> Vector3<f64> {
+        let facing = to_normal(ctx.facing);
+        let rd = rng().random::<f64>().mul_add(0.1, 0.2);
+
+        Vector3::new(
+            triangle(&mut rng(), facing.x * rd, 0.017_227_5 * 6.),
+            triangle(&mut rng(), 0.2, 0.017_227_5 * 6.),
+            triangle(&mut rng(), facing.z * rd, 0.017_227_5 * 6.),
+        )
+    }
+
     fn eject_item(ctx: &DispenseContext<'_>, stack: ItemStack) {
         let facing = to_normal(ctx.facing);
         let mut position = ctx.position.to_centered_f64().add(&(facing * 0.7));
@@ -1504,15 +1565,13 @@ impl DispenserBlock {
         };
 
         let entity = Entity::new(ctx.world.clone(), position, &EntityType::ITEM);
-        let rd = rng().random::<f64>().mul_add(0.1, 0.2);
 
-        let velocity = Vector3::new(
-            triangle(&mut rng(), facing.x * rd, 0.017_227_5 * 6.),
-            triangle(&mut rng(), 0.2, 0.017_227_5 * 6.),
-            triangle(&mut rng(), facing.z * rd, 0.017_227_5 * 6.),
-        );
-
-        let item_entity = Arc::new(ItemEntity::new_with_velocity(entity, stack, velocity, 40));
+        let item_entity = Arc::new(ItemEntity::new_with_velocity(
+            entity,
+            stack,
+            ctx.velocity,
+            40,
+        ));
         ctx.world.spawn_entity(item_entity);
     }
 }
@@ -1571,6 +1630,7 @@ mod tests {
             world: &world,
             position: &position,
             facing: Facing::East,
+            velocity: Vector3::default(),
         };
         let mut shears = ItemStack::new(1, &Item::SHEARS);
         DispenserBlock::dispense_shears(&ctx, &mut shears);
@@ -1616,8 +1676,9 @@ mod tests {
             world,
             position: &pos,
             facing,
+            velocity: Vector3::default(),
         };
-        DispenserBlock::dispense(&ctx, &dispenser, &mut dispensed);
+        DispenserBlock::dispense(&ctx, &dispenser, 0, &mut dispensed);
         dispenser.set_stack(0, dispensed);
         dispenser.get_stack(0)
     }

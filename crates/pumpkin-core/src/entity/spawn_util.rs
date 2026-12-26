@@ -126,7 +126,11 @@ pub fn try_spawn_mob<T: Mob + 'static>(
         if !mob.check_spawn_obstruction(world.as_ref()) {
             continue;
         }
-        world.spawn_entity(mob.clone() as Arc<dyn EntityBase>);
+        world.spawn_creature(
+            mob.clone() as Arc<dyn EntityBase>,
+            crate::plugin::api::events::entity::creature_spawn::CreatureSpawnReason::Default,
+            None,
+        );
         return Some(mob);
     }
 

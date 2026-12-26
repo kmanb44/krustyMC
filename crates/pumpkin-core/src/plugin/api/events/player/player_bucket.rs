@@ -1,3 +1,6 @@
+use pumpkin_data::BlockDirection;
+use pumpkin_data::item_stack::ItemStack;
+use pumpkin_util::Hand;
 use std::sync::Arc;
 
 use pumpkin_macros::{Event, cancellable};
@@ -19,21 +22,42 @@ pub struct PlayerBucketEmptyEvent {
 
     /// The bucket item used.
     pub bucket: String,
+
+    /// The block that was clicked; `block_pos` is the one that changes.
+    pub clicked: BlockPos,
+
+    /// The clicked side, unless an animal was milked.
+    pub face: Option<BlockDirection>,
+
+    /// The hand with the bucket.
+    pub hand: Hand,
+
+    /// What the player gets for the bucket; plugins may replace it.
+    pub item: ItemStack,
 }
 
 impl PlayerBucketEmptyEvent {
     #[must_use]
+    #[expect(clippy::too_many_arguments)]
     pub const fn new(
         world: Arc<World>,
         player: Arc<Player>,
         block_pos: BlockPos,
         bucket: String,
+        clicked: BlockPos,
+        face: Option<BlockDirection>,
+        hand: Hand,
+        item: ItemStack,
     ) -> Self {
         Self {
             world,
             player,
             block_pos,
             bucket,
+            clicked,
+            face,
+            hand,
+            item,
             cancelled: false,
         }
     }
@@ -53,21 +77,42 @@ pub struct PlayerBucketFillEvent {
 
     /// The bucket item used.
     pub bucket: String,
+
+    /// The block that was clicked; `block_pos` is the one that changes.
+    pub clicked: BlockPos,
+
+    /// The clicked side, unless an animal was milked.
+    pub face: Option<BlockDirection>,
+
+    /// The hand with the bucket.
+    pub hand: Hand,
+
+    /// What the player gets for the bucket; plugins may replace it.
+    pub item: ItemStack,
 }
 
 impl PlayerBucketFillEvent {
     #[must_use]
+    #[expect(clippy::too_many_arguments)]
     pub const fn new(
         world: Arc<World>,
         player: Arc<Player>,
         block_pos: BlockPos,
         bucket: String,
+        clicked: BlockPos,
+        face: Option<BlockDirection>,
+        hand: Hand,
+        item: ItemStack,
     ) -> Self {
         Self {
             world,
             player,
             block_pos,
             bucket,
+            clicked,
+            face,
+            hand,
+            item,
             cancelled: false,
         }
     }

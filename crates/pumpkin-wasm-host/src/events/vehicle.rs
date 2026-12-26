@@ -31,12 +31,8 @@ impl ToFromWasmEvent for VehicleBlockCollisionEvent {
         }
     }
 
-    fn from_wasm_event(data: Self::Wit, _state: &mut PluginHostState) -> Self {
-        Self {
-            vehicle_id: data.vehicle_id,
-            block_pos: from_wasm_block_position(data.block_pos),
-            cancelled: data.cancelled,
-        }
+    fn from_wasm_event(_event: Self::Wit, _state: &mut PluginHostState) -> Self {
+        panic!("VehicleBlockCollisionEvent comes from the server")
     }
 
     fn apply_wasm_event(&mut self, data: Self::Wit, state: &mut PluginHostState) {

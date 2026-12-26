@@ -74,7 +74,10 @@ impl BlockBehaviour for RedstoneOreBlock {
     }
 
     fn on_entity_step(&self, args: OnEntityStepArgs<'_>) {
-        if !args.entity.is_stepping_carefully() {
+        if !args.entity.is_stepping_carefully()
+            && !RedstoneOreLikeProperties::from_state_id(args.state.id).lit
+            && args.world.may_step(args.entity, args.position)
+        {
             Self::light_up(args.world, args.position, args.block);
         }
     }

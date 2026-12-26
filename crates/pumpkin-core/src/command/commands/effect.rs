@@ -142,18 +142,20 @@ impl CommandExecutor for GiveExecutor {
 
         for target in &targets {
             let added = target.get_living_entity().is_some_and(|living| {
-                living.add_effect_with_source(
-                    Effect {
-                        effect_type: effect,
-                        duration: duration_ticks,
-                        amplifier,
-                        ambient: false,
-                        show_particles: !hide_particles,
-                        show_icon: !hide_particles,
-                        blend: false,
-                    },
-                    context.source.entity.as_deref(),
-                )
+                crate::entity::effect::because("COMMAND", || {
+                    living.add_effect_with_source(
+                        Effect {
+                            effect_type: effect,
+                            duration: duration_ticks,
+                            amplifier,
+                            ambient: false,
+                            show_particles: !hide_particles,
+                            show_icon: !hide_particles,
+                            blend: false,
+                        },
+                        context.source.entity.as_deref(),
+                    )
+                })
             });
             results.push((target, i32::from(added)));
         }
@@ -252,9 +254,9 @@ impl CommandExecutor for ClearExecutor {
                 let effect = get_mob_effect(context)?;
                 let mut results = Vec::with_capacity(targets.len());
                 for target in &targets {
-                    let removed = target
-                        .get_living_entity()
-                        .is_some_and(|living| living.remove_effect(effect));
+                    let removed = target.get_living_entity().is_some_and(|living| {
+                        crate::entity::effect::because("COMMAND", || living.remove_effect(effect))
+                    });
                     results.push((target, i32::from(removed)));
                 }
 

@@ -428,7 +428,9 @@ impl HopperBlockEntity {
     #[allow(clippy::too_many_lines)]
     fn suck_in_items(&self, world: &Arc<World>) -> bool {
         let pos_up = &self.position.up();
-        if world.cancelled_by_plugin(|| HopperInventorySearchEvent::new(self.position, *pos_up)) {
+        if world.cancelled_by_plugin(|| {
+            HopperInventorySearchEvent::new(world.clone(), self.position, *pos_up)
+        }) {
             return false;
         }
 

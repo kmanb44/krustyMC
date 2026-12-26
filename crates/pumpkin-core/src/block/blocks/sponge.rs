@@ -70,6 +70,7 @@ impl SpongeBlock {
                 crate::plugin::api::events::block::sponge_absorb::SpongeAbsorbEvent::new(
                     world.clone(),
                     *position,
+                    water_blocks.iter().copied().collect(),
                 );
             if let Some(server) = world.server.upgrade() {
                 event = server.plugin_manager.fire_blocking(&server, event);
@@ -78,7 +79,7 @@ impl SpongeBlock {
                 return false;
             }
 
-            for water_pos in &water_blocks {
+            for water_pos in &event.blocks {
                 world.set_block_state(water_pos, BlockStateId::AIR, BlockFlags::NOTIFY_ALL);
             }
             world.set_block_state(

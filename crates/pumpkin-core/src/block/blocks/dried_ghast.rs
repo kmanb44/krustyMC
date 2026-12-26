@@ -97,7 +97,8 @@ impl BlockBehaviour for DriedGhastBlock {
                     &args.position.to_f64(),
                 );
                 props.hydration += 1;
-                args.world.set_block_state(
+                args.world.grow_block(
+                    None,
                     args.position,
                     props.to_state_id(args.block),
                     BlockFlags::NOTIFY_LISTENERS,
@@ -126,11 +127,12 @@ impl BlockBehaviour for DriedGhastBlock {
                     SoundCategory::Blocks,
                     &entity.pos.load(),
                 );
-                args.world.spawn_entity(ghastling);
+                args.world.spawn_creature(ghastling, crate::plugin::api::events::entity::creature_spawn::CreatureSpawnReason::Rehydration, None);
             }
         } else if props.hydration > 0 {
             props.hydration -= 1;
-            args.world.set_block_state(
+            args.world.grow_block(
+                None,
                 args.position,
                 props.to_state_id(args.block),
                 BlockFlags::NOTIFY_LISTENERS,

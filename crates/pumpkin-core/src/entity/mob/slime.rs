@@ -339,7 +339,19 @@ impl Mob for SlimeEntity {
             let world = self.entity.living_entity.entity.world.load();
             let pos = self.entity.living_entity.entity.pos.load();
             let half_size = size / 2;
-            let count = 2 + rand::random_range(0..3);
+            let mut count = 2 + rand::random_range(0..3);
+            if let Some(server) = world.server.upgrade() {
+                let mut event = crate::plugin::api::events::entity::slime_split::SlimeSplitEvent {
+                    entity_id: self.entity.living_entity.entity.entity_id,
+                    count,
+                    cancelled: false,
+                };
+                event = server.plugin_manager.fire_blocking(&server, event);
+                if event.cancelled {
+                    return;
+                }
+                count = event.count;
+            }
 
             let width = self
                 .entity
@@ -350,6 +362,7 @@ impl Mob for SlimeEntity {
                 .width;
             let xz_offset = width / 4.0;
 
+            let mut children = Vec::new();
             for i in 0..count {
                 let xd = ((i % 2) as f32 - 0.5) * xz_offset;
                 let zd = ((i / 2) as f32 - 0.5) * xz_offset;
@@ -372,8 +385,12 @@ impl Mob for SlimeEntity {
                     .entity
                     .yaw
                     .store(rand::random_range(0.0..360.0));
-                world.spawn_entity_non_save(slime_like as Arc<dyn EntityBase>);
+                children.push(slime_like as Arc<dyn EntityBase>);
             }
+            crate::entity::mob::conversion::spawn_split(
+                &self.entity.living_entity.entity,
+                children,
+            );
         }
     }
 }
@@ -384,6 +401,21 @@ pub struct SlimeAttackGoal {
 }
 
 impl SlimeAttackGoal {
+    /// Whether there is somebody to go after that plugins let it go after.
+    fn may_attack(mob: &dyn Mob) -> bool {
+        let mob = mob.get_mob_entity();
+        let entity = &mob.living_entity.entity;
+        mob.get_target().is_some_and(|target| {
+            !crate::plugin::api::events::small::Small::SlimeTarget.is_refused(
+                &entity.world.load(),
+                |event| {
+                    event.entity = Some(entity.entity_id);
+                    event.other = Some(target.get_entity().entity_id);
+                },
+            )
+        })
+    }
+
     #[must_use]
     pub const fn new(slime: Weak<SlimeEntity>) -> Self {
         Self {
@@ -395,7 +427,7 @@ impl SlimeAttackGoal {
 
 impl Goal for SlimeAttackGoal {
     fn can_start(&mut self, mob: &dyn Mob) -> bool {
-        mob.get_mob_entity().get_target().is_some()
+        Self::may_attack(mob)
     }
 
     fn start(&mut self, _mob: &dyn Mob) {
@@ -403,7 +435,7 @@ impl Goal for SlimeAttackGoal {
     }
 
     fn should_continue(&mut self, mob: &dyn Mob) -> bool {
-        mob.get_mob_entity().get_target().is_some() && self.grow_tired_timer > 0
+        self.grow_tired_timer > 0 && Self::may_attack(mob)
     }
 
     fn tick(&mut self, _mob: &dyn Mob) {

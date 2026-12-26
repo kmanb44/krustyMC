@@ -90,6 +90,24 @@ impl BatEntity {
             .set_synced_data(tracked_data::bat::DATA_ID_FLAGS, flags);
     }
 
+    /// Lets plugins refuse that the bat wakes up or goes to sleep. True when it did.
+    fn toggle_roosting(&self, roosting: bool) -> bool {
+        let entity = self.get_entity();
+        if let Some(server) = entity.world.load().server.upgrade() {
+            let mut event =
+                crate::plugin::api::events::entity::bat_toggle_sleep::BatToggleSleepEvent::new(
+                    entity.entity_id,
+                    !roosting,
+                );
+            event = server.plugin_manager.fire_blocking(&server, event);
+            if event.cancelled {
+                return false;
+            }
+        }
+        self.set_roosting(roosting);
+        true
+    }
+
     fn tick_roosting(&self, world: &World, above_pos: &BlockPos, pos: &Vector3<f64>) {
         let entity = &self.mob_entity.living_entity.entity;
         let is_silent = entity.is_silent();
@@ -111,14 +129,12 @@ impl BatEntity {
                 })
                 .is_some()
             {
-                self.set_roosting(false);
-                if !is_silent {
+                if self.toggle_roosting(false) && !is_silent {
                     world.sync_world_event(WorldEvent::SoundBatLiftoff, entity.block_pos.load(), 0);
                 }
             }
         } else {
-            self.set_roosting(false);
-            if !is_silent {
+            if self.toggle_roosting(false) && !is_silent {
                 world.sync_world_event(WorldEvent::SoundBatLiftoff, entity.block_pos.load(), 0);
             }
         }
@@ -196,7 +212,7 @@ impl BatEntity {
         entity.yaw.store(old_yaw + yaw_diff);
 
         if rng.random_range(0u32..100) == 0 && world.get_block_state(above_pos).is_solid_block() {
-            self.set_roosting(true);
+            self.toggle_roosting(true);
         }
     }
 }
@@ -297,7 +313,7 @@ impl Mob for BatEntity {
             return false;
         }
         if self.is_roosting() {
-            self.set_roosting(false);
+            self.toggle_roosting(false);
         }
         true
     }

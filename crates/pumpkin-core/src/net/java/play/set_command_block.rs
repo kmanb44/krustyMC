@@ -18,7 +18,7 @@ impl JavaClient {
             }
 
             let Ok(command_block_mode) = CommandBlockMode::try_from(command.mode) else {
-                self.try_kick(&TextComponent::text("Invalid Command block mode"));
+                self.kick_invalid_packet("Invalid Command block mode");
                 return;
             };
 
@@ -74,10 +74,11 @@ impl JavaClient {
             };
             player.world().add_block_entity(Arc::new(command_block));
 
-            player.send_system_message(&TextComponent::text(format!(
-                "Command set: {}",
-                command.command
-            )));
+            player.send_system_message(&TextComponent::translate_cross(
+                translation::java::ADVMODE_SETCOMMAND_SUCCESS,
+                translation::bedrock::ADVMODE_SETCOMMAND_SUCCESS,
+                [TextComponent::text(command.command.to_string())],
+            ));
 
             // The automatic flag means always active
             if command.is_automatic() && block_type != Block::CHAIN_COMMAND_BLOCK {

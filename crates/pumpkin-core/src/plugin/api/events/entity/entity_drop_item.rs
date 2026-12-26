@@ -10,6 +10,9 @@ pub struct EntityDropItemEvent {
     pub item_name: String,
     /// Amount dropped.
     pub count: u8,
+
+    /// The item entity that is about to spawn.
+    pub item_id: i32,
 }
 
 impl EntityDropItemEvent {
@@ -19,6 +22,7 @@ impl EntityDropItemEvent {
             entity_id,
             item_name,
             count,
+            item_id: 0,
             cancelled: false,
         }
     }

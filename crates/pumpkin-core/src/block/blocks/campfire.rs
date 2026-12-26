@@ -6,7 +6,7 @@ use pumpkin_data::{
     effect::StatusEffect,
     fluid::Fluid,
     game_event::GameEvent,
-    recipes::{CookingRecipeKind, get_cooking_recipe_with_ingredient},
+    recipes::CookingRecipeKind,
     tag::{self, Taggable},
     world::WorldEvent,
 };
@@ -75,7 +75,7 @@ impl BlockBehaviour for CampfireBlock {
     fn use_with_item(&self, args: UseWithItemArgs<'_>) -> BlockActionResult {
         if let Some(block_entity) = args.world.get_block_entity(args.position)
             && let Some(campfire) = block_entity.as_any().downcast_ref::<CampfireBlockEntity>()
-            && let Some(recipe) = get_cooking_recipe_with_ingredient(
+            && let Some(recipe) = crate::server::recipe::cooking_recipe(
                 args.item_stack.item,
                 CookingRecipeKind::CampfireCooking,
             )
@@ -189,6 +189,14 @@ impl BlockBehaviour for CampfireBlock {
             return;
         }
 
+        if !args.world.may_ignite(
+            *args.position,
+            "ARROW",
+            Some(args.projectile.get_entity()),
+            None,
+        ) {
+            return;
+        }
         let mut lit_props = props;
         lit_props.lit = true;
         args.world.set_block_state(

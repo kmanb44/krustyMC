@@ -818,6 +818,7 @@ impl EntityBase for ItemEntity {
                 player.entity_id(),
                 item_name,
                 count,
+                self.entity.entity_id,
             )
         }) {
             return;

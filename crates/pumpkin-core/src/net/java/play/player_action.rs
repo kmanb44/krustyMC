@@ -22,8 +22,10 @@ impl JavaClient {
                 Status::StartedDigging => {
                     if !player.can_interact_with_block_at(&player_action.position, 1.0) {
                         warn!(
-                            "Player {0} tried to interact with block out of reach at {1}",
-                            player.gameprofile.name, player_action.position
+                            "Player {0} tried to interact with block out of reach at {1} {2}",
+                            player.gameprofile.name,
+                            player_action.position,
+                            player.reach_debug(&player_action.position)
                         );
                         self.update_sequence(player_action.sequence.0);
                         return;
@@ -33,6 +35,7 @@ impl JavaClient {
                     let world = entity.world.load_full();
                     let (block, state) = world.get_block_and_state(&position);
 
+                    let mut insta_break = false;
                     if let Some(server_arc) = world.server.upgrade() {
                         let mut interact_event = PlayerInteractEvent::new(
                             player,
@@ -45,23 +48,28 @@ impl JavaClient {
                         interact_event = server_arc
                             .plugin_manager
                             .fire_blocking(&server_arc, interact_event);
-                        if interact_event.cancelled {
+                        if interact_event.cancelled || interact_event.use_item == Some(false) {
                             self.sync_block_state_to_client(&world, position);
                             self.update_sequence(player_action.sequence.0);
                             return;
                         }
 
-                        let mut event =
+                        // Creative players break at once without this event.
+                        if player.gamemode.load() != GameMode::Creative {
+                            let mut event =
                             crate::plugin::api::events::block::block_damage::BlockDamageEvent::new(
                                 player.clone(),
                                 block,
                                 position,
-                                false,
+                                block::calc_block_breaking(player, state, block) >= 1.0,
                             );
-                        event = server_arc.plugin_manager.fire_blocking(&server_arc, event);
-                        if event.cancelled {
-                            self.update_sequence(player_action.sequence.0);
-                            return;
+                            event = server_arc.plugin_manager.fire_blocking(&server_arc, event);
+                            if event.cancelled {
+                                self.sync_block_state_to_client(&world, position);
+                                self.update_sequence(player_action.sequence.0);
+                                return;
+                            }
+                            insta_break = event.insta_break;
                         }
                     }
 
@@ -101,7 +109,7 @@ impl JavaClient {
                             .attack(&world, block, state, &position, player);
                         let speed = block::calc_block_breaking(player, state, block);
                         // Instant break
-                        if speed >= 1.0 {
+                        if speed >= 1.0 || insta_break {
                             let broken_state = world.get_block_state(&position);
                             let can_harvest = player.can_harvest(broken_state, block);
                             let flags = if can_harvest {
@@ -121,7 +129,7 @@ impl JavaClient {
                                 );
                                 player.apply_tool_damage_for_block_break(broken_state);
                                 if can_harvest {
-                                    player.add_exhaustion(MINE_BLOCK_EXHAUSTION);
+                                    player.add_exhaustion(MINE_BLOCK_EXHAUSTION, "BLOCK_MINED");
                                 }
                                 let item_id = player.inventory().held_item().item.id;
                                 player.increment_stat(StatisticCategory::Used, item_id as i32, 1);
@@ -163,8 +171,10 @@ impl JavaClient {
                 Status::CancelledDigging => {
                     if !player.can_interact_with_block_at(&player_action.position, 1.0) {
                         warn!(
-                            "Player {0} tried to interact with block out of reach at {1}",
-                            player.gameprofile.name, player_action.position
+                            "Player {0} tried to interact with block out of reach at {1} {2}",
+                            player.gameprofile.name,
+                            player_action.position,
+                            player.reach_debug(&player_action.position)
                         );
                         self.update_sequence(player_action.sequence.0);
                         return;
@@ -195,8 +205,10 @@ impl JavaClient {
                     let location = player_action.position;
                     if !player.can_interact_with_block_at(&location, 1.0) {
                         warn!(
-                            "Player {0} tried to interact with block out of reach at {1}",
-                            player.gameprofile.name, player_action.position
+                            "Player {0} tried to interact with block out of reach at {1} {2}",
+                            player.gameprofile.name,
+                            player_action.position,
+                            player.reach_debug(&player_action.position)
                         );
                         self.update_sequence(player_action.sequence.0);
                         return;
@@ -205,13 +217,13 @@ impl JavaClient {
                     let entity = &player.get_entity();
                     let world = entity.world.load_full();
                     let gamemode = player.gamemode.load();
-                    // Vanilla STOP_DESTROY_BLOCK only applies to the current destroy target.
-                    let is_mining_target = player.mining.load(Ordering::Relaxed)
-                        && *player
-                            .mining_pos
-                            .lock()
-                            .unwrap_or_else(std::sync::PoisonError::into_inner)
-                            == location;
+                    // Upstream #5323: only the position counts. `mining` can be off: a client whose
+                    // target left its reach and came back aborts, then resumes without a new start.
+                    let is_mining_target = *player
+                        .mining_pos
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        == location;
                     if gamemode != GameMode::Creative && !is_mining_target {
                         self.update_sequence(player_action.sequence.0);
                         return;
@@ -272,6 +284,15 @@ impl JavaClient {
                         .unwrap_or_else(std::sync::PoisonError::into_inner)
                         .clone();
                     if let Some(stack) = item_in_use {
+                        crate::plugin::api::events::small::Small::StopUsing.ask(
+                            &player.world(),
+                            |event| {
+                                event.entity = Some(player.entity_id());
+                                event.item = stack.clone();
+                                event.value =
+                                    player.living_entity.item_use_time.load(Ordering::Relaxed);
+                            },
+                        );
                         server.item_registry.on_stopped_using(&stack, player);
                     }
 
@@ -298,7 +319,7 @@ impl JavaClient {
                         .store(player_action.face, Ordering::Relaxed);
                 }
             },
-            Err(_) => self.try_kick(&TextComponent::text("Invalid status")),
+            Err(_) => self.kick_invalid_packet("Invalid status"),
         }
     }
 

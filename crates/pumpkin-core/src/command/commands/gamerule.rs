@@ -12,6 +12,7 @@ use crate::command::argument_types::core::integer::IntegerArgumentType;
 use crate::command::context::command_context::CommandContext;
 use crate::command::node::dispatcher::CommandDispatcher;
 use crate::command::node::{CommandExecutor, CommandExecutorResult};
+use crate::entity::EntityBase;
 
 const DESCRIPTION: &str = "Sets or queries a game rule value.";
 const PERMISSION: &str = "minecraft:command.gamerule";
@@ -48,7 +49,24 @@ struct SetIntExecutor(GameRule);
 impl CommandExecutor for SetIntExecutor {
     fn execute(&self, context: &CommandContext) -> CommandExecutorResult {
         let key = TextComponent::text(self.0.to_string());
-        let arg_value = IntegerArgumentType::get(context, "value")? as i64;
+        let mut arg_value = IntegerArgumentType::get(context, "value")? as i64;
+        if let Some(event) = crate::plugin::api::events::small::Small::GameRule.ask(
+            context.source.world(),
+            |event| {
+                event.entity = context
+                    .source
+                    .entity
+                    .as_ref()
+                    .map(|entity| entity.get_entity().entity_id);
+                event.name = self.0.to_string();
+                event.text = arg_value.to_string();
+            },
+        ) {
+            if event.cancelled {
+                return Ok(0);
+            }
+            arg_value = event.text.parse().unwrap_or(arg_value);
+        }
 
         let current_info = context.server().level_info.load();
         let mut new_info = (**current_info).clone();
@@ -78,7 +96,24 @@ struct SetBoolExecutor(GameRule);
 impl CommandExecutor for SetBoolExecutor {
     fn execute(&self, context: &CommandContext) -> CommandExecutorResult {
         let key = TextComponent::text(self.0.to_string());
-        let arg_value = BoolArgumentType::get(context, "value")?;
+        let mut arg_value = BoolArgumentType::get(context, "value")?;
+        if let Some(event) = crate::plugin::api::events::small::Small::GameRule.ask(
+            context.source.world(),
+            |event| {
+                event.entity = context
+                    .source
+                    .entity
+                    .as_ref()
+                    .map(|entity| entity.get_entity().entity_id);
+                event.name = self.0.to_string();
+                event.text = arg_value.to_string();
+            },
+        ) {
+            if event.cancelled {
+                return Ok(0);
+            }
+            arg_value = event.text.parse().unwrap_or(arg_value);
+        }
 
         let current_info = context.server().level_info.load();
         let mut new_info = (**current_info).clone();

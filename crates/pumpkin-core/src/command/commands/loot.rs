@@ -149,7 +149,7 @@ fn get_hand_item(
 ) -> Result<Option<ItemStack>, CommandSyntaxError> {
     context.source.as_player().map_or_else(
         || {
-            let display_name = TextComponent::text("Server");
+            let display_name = TextComponent::pumpkin("server.name", []);
             Err(ERROR_NO_HELD_ITEMS.create_without_context(display_name))
         },
         |player| {
@@ -465,10 +465,11 @@ impl CommandExecutor for LootExecutor {
                 }
 
                 if drops.is_empty() && last_key.is_none() {
-                    let display_name = target_entities.first().map_or_else(
-                        || TextComponent::text("selected entity"),
-                        |target| target.as_ref().get_display_name(),
-                    );
+                    let display_name = target_entities
+                        .first()
+                        .map_or_else(TextComponent::empty, |target| {
+                            target.as_ref().get_display_name()
+                        });
                     return Err(ERROR_NO_ENTITY_LOOT_TABLE.create_without_context(display_name));
                 }
                 table_id_for_callback = last_key;

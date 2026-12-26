@@ -53,7 +53,6 @@ use crate::entity::projectile::arrow::ArrowEntity;
 use crate::entity::shearable::Shearable;
 use crate::entity::tnt::TNTEntity;
 use crate::entity::{Entity, EntityBase};
-use crate::plugin::api::events::player::player_shear_entity::PlayerShearEntityEvent;
 use crate::world::ExplosionInteraction;
 use crate::world::World;
 use crate::world::loot::{LootContextParameters, test_loot_condition};
@@ -823,7 +822,12 @@ impl Bucketable for SulfurCubeEntity {
 
 /// Sulfur cubes eject their body item with their own sound, whatever the shearer.
 impl Shearable for SulfurCubeEntity {
-    fn shear(&self, _sound_category: SoundCategory, _tool: &ItemStack) -> bool {
+    fn shearing_drops(&self, _tool: &ItemStack) -> Vec<ItemStack> {
+        vec![self.body_item()]
+    }
+
+    // shortcut: other drops a plugin asks for are not used, the cube ejects what it holds.
+    fn shear(&self, _sound_category: SoundCategory, _drops: Vec<ItemStack>) -> bool {
         Self::shear(self).is_some()
     }
 
@@ -1159,17 +1163,16 @@ impl Mob for SulfurCubeEntity {
             if item.id == Item::SHEARS.id && self.has_body_item() {
                 let entity = self.get_entity();
                 let world = entity.world.load();
-                if let Some(server) = world.server.upgrade() {
-                    let mut event = PlayerShearEntityEvent {
-                        player: player.clone(),
-                        entity_id: entity.entity_id,
-                        hand: 0,
-                        cancelled: false,
-                    };
-                    event = server.plugin_manager.fire_blocking(&server, event);
-                    if event.cancelled {
-                        return false;
-                    }
+                if crate::entity::shearable::ask_shear(
+                    player,
+                    entity,
+                    item_stack,
+                    None,
+                    vec![self.body_item()],
+                )
+                .is_none()
+                {
+                    return false;
                 }
 
                 let Some(sheared_item) = Self::shear(self) else {
@@ -1358,26 +1361,47 @@ impl Mob for SulfurCubeEntity {
         let pos = entity.pos.load();
         let half_size = size / 2;
         let count = if self.is_primed() { 0 } else { SPLIT_COUNT };
+        let world = entity.world.load_full();
+        let mut split = crate::plugin::api::events::entity::slime_split::SlimeSplitEvent {
+            entity_id: entity.entity_id,
+            count,
+            cancelled: false,
+        };
+        if count > 0
+            && let Some(server) = world.server.upgrade()
+        {
+            split = server.plugin_manager.fire_blocking(&server, split);
+        }
+        if split.cancelled {
+            return;
+        }
+        let count = split.count;
+        let mut children = Vec::new();
         let xz_offset = entity.entity_dimension.load().width / 2.0;
         for i in 0..count {
             let xd = ((i % 2) as f32 - 0.5) * xz_offset;
             let zd = ((i / 2) as f32 - 0.5) * xz_offset;
             let yaw = self.get_random().random_range(0.0..360.0);
-            conversion::split_on_death(self, entity.entity_type, |child| {
-                let Some(child) = child.cast_any().downcast_ref::<Self>() else {
-                    return;
-                };
-                child.set_size(half_size, true);
-                let child_entity = child.get_entity();
-                child_entity.set_pos(Vector3::new(
-                    pos.x + f64::from(xd),
-                    pos.y + 0.5,
-                    pos.z + f64::from(zd),
-                ));
-                child_entity.set_rotation(yaw, 0.0);
-                AgeableMob::set_baby(child, true);
-            });
+            children.extend(conversion::split_on_death(
+                self,
+                entity.entity_type,
+                |child| {
+                    let Some(child) = child.cast_any().downcast_ref::<Self>() else {
+                        return;
+                    };
+                    child.set_size(half_size, true);
+                    let child_entity = child.get_entity();
+                    child_entity.set_pos(Vector3::new(
+                        pos.x + f64::from(xd),
+                        pos.y + 0.5,
+                        pos.z + f64::from(zd),
+                    ));
+                    child_entity.set_rotation(yaw, 0.0);
+                    AgeableMob::set_baby(child, true);
+                },
+            ));
         }
+        conversion::spawn_split(entity, children);
     }
 }
 

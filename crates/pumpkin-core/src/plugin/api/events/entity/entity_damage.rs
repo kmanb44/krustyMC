@@ -19,6 +19,13 @@ pub struct EntityDamageEvent {
 
     /// The damage type.
     pub damage_type: DamageType,
+
+    /// An `EntityDamageByEntityEvent` or `EntityDamageByBlockEvent` for the same hit follows.
+    pub more_specific_follows: bool,
+
+    /// What the cooldown after the last hit, freezing, the helmet, blocking, armor, resistance, enchantments and
+    /// absorption add to the damage; negative where they take from it.
+    pub modifiers: Vec<f32>,
 }
 
 impl EntityDamageEvent {
@@ -34,6 +41,8 @@ impl EntityDamageEvent {
             entity_id,
             damage: damage_amount,
             damage_type,
+            more_specific_follows: false,
+            modifiers: Vec::new(),
             cancelled: false,
         }
     }

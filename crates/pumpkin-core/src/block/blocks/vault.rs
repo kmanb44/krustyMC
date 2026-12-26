@@ -39,12 +39,21 @@ impl BlockBehaviour for VaultBlock {
         }
         let state_id = args.world.get_block_state_id(args.position);
         let mut props = VaultLikeProperties::from_state_id(state_id);
-        if props.vault_state != VaultState::Active {
+        // Thunder Aces: nothing ticks a vault from Inactive to Active (vanilla does when a player comes within
+        // 4 blocks), and generated trial chambers place them Inactive, so keys did nothing. Accept both.
+        if !matches!(props.vault_state, VaultState::Active | VaultState::Inactive) {
             return BlockActionResult::PassToDefaultBlockAction;
         }
 
-        let Some(block_entity) = args.world.get_block_entity(args.position) else {
-            return BlockActionResult::PassToDefaultBlockAction;
+        // Generated vaults may have no block entity (only `placed` made one); create it on first use.
+        let block_entity = match args.world.get_block_entity(args.position) {
+            Some(entity) => entity,
+            None => {
+                let entity: Arc<dyn crate::block::entities::BlockEntity> =
+                    Arc::new(VaultBlockEntity::new(*args.position));
+                args.world.add_block_entity(entity.clone());
+                entity
+            }
         };
         let Some(vault_entity) = block_entity.as_any().downcast_ref::<VaultBlockEntity>() else {
             return BlockActionResult::PassToDefaultBlockAction;

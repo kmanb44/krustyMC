@@ -151,6 +151,10 @@ impl WardenEntity {
 }
 
 impl Mob for WardenEntity {
+    fn remove_when_far_away(&self, _distance_sq: f64) -> bool {
+        false
+    }
+
     fn get_walk_target_value_in(
         &self,
         _pos: &pumpkin_util::math::position::BlockPos,

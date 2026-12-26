@@ -71,8 +71,20 @@ fn pick_coral_growth(
 
 impl BoneMealItem {
     pub fn grow_crop(stack: &mut ItemStack, world: &Arc<World>, pos: &BlockPos) -> bool {
+        Self::grow_crop_by(None, stack, world, pos)
+    }
+
+    fn grow_crop_by(
+        player: Option<Arc<Player>>,
+        stack: &mut ItemStack,
+        world: &Arc<World>,
+        pos: &BlockPos,
+    ) -> bool {
         let (block, state) = world.get_block_and_state(pos);
-        if world.block_registry.bone_meal(block, world, pos, state.id) {
+        if world
+            .block_registry
+            .bone_meal_by(player, block, world, pos, state.id)
+        {
             stack.decrement(1);
             if stack.item_count == 0 {
                 stack.clear();
@@ -203,7 +215,12 @@ impl ItemBehaviour for BoneMealItem {
     ) -> BlockActionResult {
         let world = player.world();
         let original = (player.gamemode.load() == GameMode::Creative).then(|| item.clone());
-        if Self::grow_crop(item, &world, &location) {
+        if Self::grow_crop_by(
+            world.get_player_by_uuid(player.gameprofile.id),
+            item,
+            &world,
+            &location,
+        ) {
             if let Some(original) = original {
                 *item = original;
             }

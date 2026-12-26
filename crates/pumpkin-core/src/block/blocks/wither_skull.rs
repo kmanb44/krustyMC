@@ -96,7 +96,11 @@ fn spawn_wither(world: &Arc<World>, pattern: &WitherPattern) {
     let entity = Entity::new(world.clone(), spawn_pos, &EntityType::WITHER);
     let wither = WitherEntity::new(entity);
     wither.make_invulnerable();
-    world.spawn_entity(wither);
+    world.spawn_creature(
+        wither,
+        crate::plugin::api::events::entity::creature_spawn::CreatureSpawnReason::BuildWither,
+        None,
+    );
 
     for pos in pattern.blocks {
         world.update_neighbors(&pos, None);

@@ -13,6 +13,9 @@ pub struct PlayerRiptideEvent {
 
     /// The riptide item name.
     pub item_name: String,
+
+    /// The trident.
+    pub item: Option<pumpkin_data::item_stack::ItemStack>,
 }
 
 impl PlayerEvent for PlayerRiptideEvent {

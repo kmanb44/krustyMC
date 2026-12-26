@@ -149,9 +149,7 @@ fn has_item_to_throw(tick: &BrainTick<'_>) -> bool {
 
 pub(super) fn hear_noteblock(allay: &AllayEntity, pos: BlockPos) {
     let world = allay.get_entity().world.load();
-    let Some(dimension) =
-        pumpkin_data::dimension::Dimension::from_name(world.dimension.minecraft_name)
-    else {
+    let Some(dimension) = crate::world::dimension_by_name(world.dimension.minecraft_name) else {
         return;
     };
     let target = GlobalPos::new(dimension, pos);

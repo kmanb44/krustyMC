@@ -153,3 +153,83 @@ pub use villager_career_change::*;
 pub use villager_replenish_trade::*;
 pub use villager_reputation_change::*;
 pub use warden_anger_change::*;
+
+/// Vanilla damage type names by id; `DamageType` itself only carries the death message id ("player", "mob").
+const DAMAGE_TYPE_NAMES: [&str; 51] = [
+    "arrow",
+    "bad_respawn_point",
+    "cactus",
+    "campfire",
+    "cramming",
+    "dragon_breath",
+    "drown",
+    "dry_out",
+    "ender_pearl",
+    "explosion",
+    "fall",
+    "falling_anvil",
+    "falling_block",
+    "falling_stalactite",
+    "fireball",
+    "fireworks",
+    "fly_into_wall",
+    "freeze",
+    "generic",
+    "generic_kill",
+    "hot_floor",
+    "in_fire",
+    "in_wall",
+    "indirect_magic",
+    "lava",
+    "lightning_bolt",
+    "mace_smash",
+    "magic",
+    "mob_attack",
+    "mob_attack_no_aggro",
+    "mob_projectile",
+    "on_fire",
+    "out_of_world",
+    "outside_border",
+    "player_attack",
+    "player_explosion",
+    "sonic_boom",
+    "spear",
+    "spit",
+    "stalagmite",
+    "starve",
+    "sting",
+    "sulfur_cube_hot",
+    "sweet_berry_bush",
+    "thorns",
+    "thrown",
+    "trident",
+    "unattributed_fireball",
+    "wind_charge",
+    "wither",
+    "wither_skull",
+];
+
+#[must_use]
+pub fn damage_type_name(damage_type: pumpkin_data::damage::DamageType) -> &'static str {
+    DAMAGE_TYPE_NAMES
+        .get(usize::from(damage_type.id))
+        .copied()
+        .unwrap_or(damage_type.message_id)
+}
+
+#[cfg(test)]
+mod tests {
+    use pumpkin_data::damage::DamageType;
+
+    #[test]
+    fn damage_type_names_match_ids() {
+        for (id, name) in super::DAMAGE_TYPE_NAMES.iter().enumerate() {
+            assert_eq!(
+                usize::from(DamageType::from_name(name).unwrap().id),
+                id,
+                "{name}"
+            );
+        }
+        assert!(DamageType::from_id(super::DAMAGE_TYPE_NAMES.len() as u8).is_none());
+    }
+}

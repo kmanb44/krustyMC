@@ -18,7 +18,7 @@ impl MobEffect for RegenerationMobEffect {
         let current_health = living.health.load();
         let max_health = living.get_max_health();
         if current_health < max_health && current_health > 0.0 {
-            living.heal(1.0);
+            living.heal_because(1.0, "MAGIC_REGEN");
         }
         true
     }

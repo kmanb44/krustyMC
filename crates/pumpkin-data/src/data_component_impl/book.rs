@@ -10,10 +10,11 @@ use pumpkin_util::text::TextComponent;
 fn read_component(tag: &NbtTag) -> Option<TextComponent> {
     match tag {
         NbtTag::String(value) => Some(TextComponent::text(value.to_string())),
-        NbtTag::Compound(compound) => {
-            let component = compound.get("raw").unwrap_or(tag);
-            Some(TextComponent::from_nbt(component))
-        }
+        NbtTag::Compound(compound) => match compound.get("raw") {
+            Some(NbtTag::String(value)) => Some(TextComponent::text(value.to_string())),
+            Some(component) => Some(TextComponent::from_nbt(component)),
+            None => Some(TextComponent::from_nbt(tag)),
+        },
         _ => None,
     }
 }
@@ -24,8 +25,12 @@ fn read_text(tag: &NbtTag) -> Option<String> {
     read_component(tag).map(TextComponent::get_text)
 }
 
+/// Thunder Aces: vanilla `Filterable<String>` (writable book pages, written book titles) is `{raw: "text"}`.
+/// Writing a component compound here made Paper reject the item ("Not a string") for offline lookups.
 fn text_tag(value: &str) -> NbtTag {
-    text_component_tag(&TextComponent::text(value.to_string()))
+    let mut compound = NbtCompound::new();
+    compound.put_string("raw", value.to_string());
+    NbtTag::Compound(compound)
 }
 
 fn text_component_tag(component: &TextComponent) -> NbtTag {
@@ -224,6 +229,41 @@ mod tests {
         let content = WrittenBookContentImpl::read_data(&tag).unwrap();
         assert_eq!(content.title, "Plain");
         assert_eq!(page_texts(&content.pages), ["plain page"]);
+    }
+
+    #[test]
+    fn writable_book_writes_vanilla_string_pages() {
+        let content = WritableBookContentImpl {
+            pages: vec!["to anyone\nreading".to_string()],
+        };
+        let NbtTag::Compound(written) = content.write_data() else {
+            panic!()
+        };
+        let Some(NbtTag::List(pages)) = written.get("pages") else {
+            panic!()
+        };
+        let NbtTag::Compound(page) = &pages[0] else {
+            panic!()
+        };
+        assert!(
+            matches!(page.get("raw"), Some(NbtTag::String(s)) if s.to_string() == "to anyone\nreading")
+        );
+        assert_eq!(
+            WritableBookContentImpl::read_data(&NbtTag::Compound(written))
+                .unwrap()
+                .pages,
+            content.pages
+        );
+        // books saved before the fix ({raw: {text: ..}}) still load
+        let mut old = NbtCompound::new();
+        old.put_string("text", "old page".to_string());
+        let mut wrapper = NbtCompound::new();
+        wrapper.put("raw", NbtTag::Compound(old));
+        let tag = compound(&[("pages", NbtTag::List(vec![NbtTag::Compound(wrapper)]))]);
+        assert_eq!(
+            WritableBookContentImpl::read_data(&tag).unwrap().pages,
+            ["old page"]
+        );
     }
 
     #[test]

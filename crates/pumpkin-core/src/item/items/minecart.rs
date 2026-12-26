@@ -37,7 +37,7 @@ impl ItemBehaviour for MinecartItem {
         item: &mut ItemStack,
         player: &Player,
         location: BlockPos,
-        _face: BlockDirection,
+        face: BlockDirection,
         _cursor_pos: Vector3<f32>,
         block: &Block,
         _server: &Server,
@@ -76,6 +76,16 @@ impl ItemBehaviour for MinecartItem {
                 )
                 .is_empty()
         {
+            return BlockActionResult::Fail;
+        }
+        if !crate::plugin::api::events::small::may_place(
+            &world,
+            player,
+            minecart.clone(),
+            item.item,
+            location,
+            face,
+        ) {
             return BlockActionResult::Fail;
         }
         world.spawn_entity(minecart);

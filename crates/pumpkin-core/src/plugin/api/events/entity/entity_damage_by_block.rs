@@ -22,4 +22,8 @@ pub struct EntityDamageByBlockEvent {
 
     /// The damage cause.
     pub cause: String,
+
+    /// What the cooldown after the last hit, freezing, the helmet, blocking, armor, resistance, enchantments and
+    /// absorption add to the damage; negative where they take from it.
+    pub modifiers: Vec<f32>,
 }

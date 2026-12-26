@@ -17,6 +17,16 @@ pub struct PlayerSpawnChangeEvent {
 
     /// Whether this spawn point is forced.
     pub forced: bool,
+
+    /// The dimension it is in.
+    pub dimension: &'static str,
+
+    pub yaw: f32,
+
+    pub pitch: f32,
+
+    /// Bukkit `Cause` name.
+    pub cause: &'static str,
 }
 
 impl PlayerEvent for PlayerSpawnChangeEvent {

@@ -257,16 +257,18 @@ impl ToFromWasmEvent for BlockGrowEvent {
         }
     }
 
-    fn from_wasm_event(data: Self::Wit, state: &mut PluginHostState) -> Self {
-        Self {
-            world: consume_world(state, &data.target_world),
-            old_block: from_wasm_block_name(&data.old_block),
-            old_state_id: BlockStateId::new_or_air(data.old_state_id),
-            new_block: from_wasm_block_name(&data.new_block),
-            new_state_id: BlockStateId::new_or_air(data.new_state_id),
-            block_pos: from_wasm_block_position(data.block_pos),
-            cancelled: data.cancelled,
-        }
+    fn apply_wasm_event(&mut self, data: Self::Wit, state: &mut PluginHostState) {
+        self.world = consume_world(state, &data.target_world);
+        self.old_block = from_wasm_block_name(&data.old_block);
+        self.old_state_id = BlockStateId::new_or_air(data.old_state_id);
+        self.new_block = from_wasm_block_name(&data.new_block);
+        self.new_state_id = BlockStateId::new_or_air(data.new_state_id);
+        self.block_pos = from_wasm_block_position(data.block_pos);
+        self.cancelled = data.cancelled;
+    }
+
+    fn from_wasm_event(_event: Self::Wit, _state: &mut PluginHostState) -> Self {
+        panic!("BlockGrowEvent comes from the server")
     }
 }
 
@@ -288,15 +290,17 @@ impl ToFromWasmEvent for BlockPlaceEvent {
         }
     }
 
-    fn from_wasm_event(data: Self::Wit, state: &mut PluginHostState) -> Self {
-        Self {
-            player: consume_player(state, &data.player),
-            block_placed: from_wasm_block_name(&data.block_placed),
-            block_placed_against: from_wasm_block_name(&data.block_placed_against),
-            block_position: from_wasm_block_position(data.block_pos),
-            can_build: data.can_build,
-            cancelled: data.cancelled,
-        }
+    fn apply_wasm_event(&mut self, data: Self::Wit, state: &mut PluginHostState) {
+        self.player = consume_player(state, &data.player);
+        self.block_placed = from_wasm_block_name(&data.block_placed);
+        self.block_placed_against = from_wasm_block_name(&data.block_placed_against);
+        self.block_position = from_wasm_block_position(data.block_pos);
+        self.can_build = data.can_build;
+        self.cancelled = data.cancelled;
+    }
+
+    fn from_wasm_event(_event: Self::Wit, _state: &mut PluginHostState) -> Self {
+        panic!("BlockPlaceEvent comes from the server")
     }
 }
 
@@ -337,13 +341,14 @@ impl ToFromWasmEvent for BlockIgniteEvent {
         }
     }
 
-    fn from_wasm_event(data: Self::Wit, _state: &mut PluginHostState) -> Self {
-        Self {
-            block_pos: from_wasm_block_position(data.block_pos),
-            igniting_block: &pumpkin_data::Block::FIRE,
-            player: None,
-            cancelled: data.cancelled,
-        }
+    fn apply_wasm_event(&mut self, data: Self::Wit, _state: &mut PluginHostState) {
+        self.block_pos = from_wasm_block_position(data.block_pos);
+        self.player = None;
+        self.cancelled = data.cancelled;
+    }
+
+    fn from_wasm_event(_event: Self::Wit, _state: &mut PluginHostState) -> Self {
+        panic!("BlockIgniteEvent comes from the server")
     }
 }
 
@@ -394,13 +399,8 @@ impl ToFromWasmEvent for BlockFormEvent {
         }
     }
 
-    fn from_wasm_event(data: Self::Wit, state: &mut PluginHostState) -> Self {
-        Self {
-            world: consume_world(state, &data.target_world),
-            block_pos: from_wasm_block_position(data.block_pos),
-            block: &pumpkin_data::Block::SNOW,
-            cancelled: data.cancelled,
-        }
+    fn from_wasm_event(_event: Self::Wit, _state: &mut PluginHostState) -> Self {
+        panic!("BlockFormEvent comes from the server")
     }
 
     fn apply_wasm_event(&mut self, data: Self::Wit, state: &mut PluginHostState) {
@@ -429,6 +429,7 @@ impl ToFromWasmEvent for BlockFadeEvent {
             world: consume_world(state, &data.target_world),
             block_pos: from_wasm_block_position(data.block_pos),
             block: &pumpkin_data::Block::ICE,
+            new_state_id: pumpkin_data::BlockStateId::AIR,
             cancelled: data.cancelled,
         }
     }
@@ -451,12 +452,14 @@ impl ToFromWasmEvent for BlockDispenseEvent {
         }
     }
 
-    fn from_wasm_event(data: Self::Wit, _state: &mut PluginHostState) -> Self {
-        Self {
-            block_pos: from_wasm_block_position(data.block_pos),
-            item_name: data.item_name,
-            cancelled: data.cancelled,
-        }
+    fn apply_wasm_event(&mut self, data: Self::Wit, _state: &mut PluginHostState) {
+        self.block_pos = from_wasm_block_position(data.block_pos);
+        self.item_name = data.item_name;
+        self.cancelled = data.cancelled;
+    }
+
+    fn from_wasm_event(_event: Self::Wit, _state: &mut PluginHostState) -> Self {
+        panic!("BlockDispenseEvent comes from the server")
     }
 }
 
@@ -605,13 +608,15 @@ impl ToFromWasmEvent for NotePlayEvent {
         }
     }
 
-    fn from_wasm_event(data: Self::Wit, _state: &mut PluginHostState) -> Self {
-        Self {
-            block_pos: from_wasm_block_position(data.block_pos),
-            instrument: data.instrument,
-            note: data.note,
-            cancelled: data.cancelled,
-        }
+    fn apply_wasm_event(&mut self, data: Self::Wit, _state: &mut PluginHostState) {
+        self.block_pos = from_wasm_block_position(data.block_pos);
+        self.instrument = data.instrument;
+        self.note = data.note;
+        self.cancelled = data.cancelled;
+    }
+
+    fn from_wasm_event(_event: Self::Wit, _state: &mut PluginHostState) -> Self {
+        panic!("NotePlayEvent comes from the server")
     }
 }
 
@@ -661,12 +666,13 @@ impl ToFromWasmEvent for SpongeAbsorbEvent {
         }
     }
 
-    fn from_wasm_event(data: Self::Wit, state: &mut PluginHostState) -> Self {
-        Self {
-            world: consume_world(state, &data.target_world),
-            block_pos: from_wasm_block_position(data.block_pos),
-            cancelled: data.cancelled,
-        }
+    fn apply_wasm_event(&mut self, data: Self::Wit, _state: &mut PluginHostState) {
+        self.block_pos = from_wasm_block_position(data.block_pos);
+        self.cancelled = data.cancelled;
+    }
+
+    fn from_wasm_event(_event: Self::Wit, _state: &mut PluginHostState) -> Self {
+        panic!("SpongeAbsorbEvent comes from the server")
     }
 }
 
@@ -681,12 +687,14 @@ impl ToFromWasmEvent for TNTPrimeEvent {
         }
     }
 
-    fn from_wasm_event(data: Self::Wit, _state: &mut PluginHostState) -> Self {
-        Self {
-            block_pos: from_wasm_block_position(data.block_pos),
-            prime_reason: data.prime_reason,
-            cancelled: data.cancelled,
-        }
+    fn apply_wasm_event(&mut self, data: Self::Wit, _state: &mut PluginHostState) {
+        self.block_pos = from_wasm_block_position(data.block_pos);
+        self.prime_reason = data.prime_reason;
+        self.cancelled = data.cancelled;
+    }
+
+    fn from_wasm_event(_event: Self::Wit, _state: &mut PluginHostState) -> Self {
+        panic!("TNTPrimeEvent comes from the server")
     }
 }
 
@@ -1115,14 +1123,8 @@ impl ToFromWasmEvent for BlockSpreadEvent {
         self.cancelled = data.cancelled;
     }
 
-    fn from_wasm_event(data: Self::Wit, state: &mut PluginHostState) -> Self {
-        Self {
-            source_pos: from_wasm_block_position(data.source_pos),
-            target_pos: from_wasm_block_position(data.target_pos),
-            world: consume_world(state, &data.target_world),
-            new_state_id: BlockStateId::new_or_air(data.new_state_id),
-            cancelled: data.cancelled,
-        }
+    fn from_wasm_event(_event: Self::Wit, _state: &mut PluginHostState) -> Self {
+        panic!("BlockSpreadEvent comes from the server")
     }
 }
 
@@ -1147,13 +1149,8 @@ impl ToFromWasmEvent for BrewingStartEvent {
         self.cancelled = data.cancelled;
     }
 
-    fn from_wasm_event(data: Self::Wit, state: &mut PluginHostState) -> Self {
-        Self {
-            block_pos: from_wasm_block_position(data.block_pos),
-            world: consume_world(state, &data.target_world),
-            brewing_time: data.brewing_time,
-            cancelled: data.cancelled,
-        }
+    fn from_wasm_event(_event: Self::Wit, _state: &mut PluginHostState) -> Self {
+        panic!("BrewingStartEvent comes from the server")
     }
 }
 

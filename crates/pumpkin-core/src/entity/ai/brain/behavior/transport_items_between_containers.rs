@@ -439,7 +439,16 @@ impl TransportItemsBetweenContainers {
         let is_valid = self.is_wanted_block(mob, target.block)
             && !Self::is_position_already_visited(visited, unreachable, &target, world)
             && target.block_entity.get_lock().is_none();
-        is_valid.then_some(target)
+        // Asked last, once per container that is still in the running.
+        let allowed = is_valid
+            && crate::plugin::api::events::small::Small::TransportTarget
+                .ask(world, |event| {
+                    event.entity = Some(mob.get_entity().entity_id);
+                    event.block_pos = pos;
+                    event.flag = true;
+                })
+                .is_none_or(|event| event.flag);
+        allowed.then_some(target)
     }
 
     fn has_valid_target(&mut self, tick: &mut BrainTick<'_>) -> bool {
@@ -562,7 +571,8 @@ impl TransportItemsBetweenContainers {
         target: &TransportItemTarget,
         world: &World,
     ) -> bool {
-        let Some(dimension) = Dimension::from_name(world.dimension.minecraft_name) else {
+        let Some(dimension) = crate::world::dimension_by_name(world.dimension.minecraft_name)
+        else {
             return false;
         };
         let gp = GlobalPos::new(dimension, target.pos);
@@ -586,7 +596,8 @@ impl TransportItemsBetweenContainers {
     }
 
     fn set_visited_block_pos(&mut self, tick: &mut BrainTick<'_>, target: BlockPos) {
-        let Some(dimension) = Dimension::from_name(tick.world.dimension.minecraft_name) else {
+        let Some(dimension) = crate::world::dimension_by_name(tick.world.dimension.minecraft_name)
+        else {
             return;
         };
         let mut visited = tick
@@ -611,7 +622,8 @@ impl TransportItemsBetweenContainers {
         tick: &mut BrainTick<'_>,
         target: BlockPos,
     ) {
-        let Some(dimension) = Dimension::from_name(tick.world.dimension.minecraft_name) else {
+        let Some(dimension) = crate::world::dimension_by_name(tick.world.dimension.minecraft_name)
+        else {
             return;
         };
         let gp = GlobalPos::new(dimension, target);

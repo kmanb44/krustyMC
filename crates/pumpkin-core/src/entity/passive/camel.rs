@@ -377,7 +377,7 @@ crate::impl_abstract_horse!(
             let living = &self.mob_entity.living_entity;
             let could_heal = living.health.load() < living.get_max_health();
             if could_heal {
-                living.heal(2.0);
+                living.heal_because(2.0, "EATING");
             }
             let could_set_in_love =
                 self.is_tamed() && self.get_age() == 0 && !self.mob_entity.is_in_love();

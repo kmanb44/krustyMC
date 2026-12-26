@@ -156,14 +156,17 @@ impl ToFromWasmEvent for EntityDamageEvent {
         }
     }
 
-    fn from_wasm_event(data: Self::Wit, state: &mut PluginHostState) -> Self {
-        Self {
-            world: consume_world(state, &data.target_world),
-            entity_id: data.entity_id,
-            damage: data.damage,
-            damage_type: from_wit_damage_type(data.damage_type),
-            cancelled: data.cancelled,
-        }
+    fn apply_wasm_event(&mut self, data: Self::Wit, state: &mut PluginHostState) {
+        self.world = consume_world(state, &data.target_world);
+        self.entity_id = data.entity_id;
+        self.damage = data.damage;
+        self.damage_type = from_wit_damage_type(data.damage_type);
+        self.more_specific_follows = false;
+        self.cancelled = data.cancelled;
+    }
+
+    fn from_wasm_event(_event: Self::Wit, _state: &mut PluginHostState) -> Self {
+        panic!("EntityDamageEvent comes from the server")
     }
 }
 
@@ -181,7 +184,18 @@ impl ToFromWasmEvent for EntityDeathEvent {
         Self {
             entity_id: data.entity_id,
             dropped_exp: data.dropped_exp,
+            death: pumpkin_core::plugin::entity::entity_death::Death::default(),
+            cancelled: false,
         }
+    }
+
+    fn apply_wasm_event(&mut self, event: Self::Wit, state: &mut PluginHostState) {
+        let returned = Self::from_wasm_event(event, state);
+        *self = Self {
+            death: self.death.clone(),
+            cancelled: self.cancelled,
+            ..returned
+        };
     }
 }
 
@@ -212,7 +226,20 @@ impl ToFromWasmEvent for PlayerDeathEvent {
             dropped_exp: data.dropped_exp,
             keep_inventory: data.keep_inventory,
             cancelled: data.cancelled,
+            show_death_message: true,
+            new_experience: None,
+            death: pumpkin_core::plugin::entity::entity_death::Death::default(),
         }
+    }
+
+    fn apply_wasm_event(&mut self, event: Self::Wit, state: &mut PluginHostState) {
+        let returned = Self::from_wasm_event(event, state);
+        *self = Self {
+            show_death_message: self.show_death_message,
+            new_experience: self.new_experience,
+            death: self.death.clone(),
+            ..returned
+        };
     }
 }
 
@@ -280,12 +307,14 @@ impl ToFromWasmEvent for EntityRegainHealthEvent {
         }
     }
 
-    fn from_wasm_event(data: Self::Wit, _state: &mut PluginHostState) -> Self {
-        Self {
-            entity_id: data.entity_id,
-            amount: data.amount,
-            cancelled: data.cancelled,
-        }
+    fn apply_wasm_event(&mut self, data: Self::Wit, _state: &mut PluginHostState) {
+        self.entity_id = data.entity_id;
+        self.amount = data.amount;
+        self.cancelled = data.cancelled;
+    }
+
+    fn from_wasm_event(_event: Self::Wit, _state: &mut PluginHostState) -> Self {
+        panic!("EntityRegainHealthEvent comes from the server")
     }
 }
 
@@ -324,14 +353,16 @@ impl ToFromWasmEvent for pumpkin_core::plugin::api::events::entity::entity_breed
         }
     }
 
-    fn from_wasm_event(data: Self::Wit, _state: &mut PluginHostState) -> Self {
-        Self {
-            father_id: data.father_id,
-            mother_id: data.mother_id,
-            child_id: data.child_id,
-            experience: data.experience,
-            cancelled: data.cancelled,
-        }
+    fn apply_wasm_event(&mut self, data: Self::Wit, _state: &mut PluginHostState) {
+        self.father_id = data.father_id;
+        self.mother_id = data.mother_id;
+        self.child_id = data.child_id;
+        self.experience = data.experience;
+        self.cancelled = data.cancelled;
+    }
+
+    fn from_wasm_event(_event: Self::Wit, _state: &mut PluginHostState) -> Self {
+        panic!("EntityBreedEvent comes from the server")
     }
 }
 
@@ -482,11 +513,20 @@ impl ToFromWasmEvent
         }
     }
 
+    fn apply_wasm_event(&mut self, event: Self::Wit, state: &mut PluginHostState) {
+        let returned = Self::from_wasm_event(event, state);
+        *self = Self {
+            item_entity_id: self.item_entity_id,
+            ..returned
+        };
+    }
+
     fn from_wasm_event(data: Self::Wit, _state: &mut PluginHostState) -> Self {
         Self {
             entity_id: data.entity_id,
             item_name: data.item_name,
             count: data.count,
+            item_entity_id: 0,
             cancelled: data.cancelled,
         }
     }
@@ -505,10 +545,15 @@ impl ToFromWasmEvent
         }
     }
 
+    fn apply_wasm_event(&mut self, event: Self::Wit, state: &mut PluginHostState) {
+        self.cancelled = Self::from_wasm_event(event, state).cancelled;
+    }
+
     fn from_wasm_event(data: Self::Wit, _state: &mut PluginHostState) -> Self {
         Self {
             entity_id: data.entity_id,
             portal_pos: from_wasm_block_position(data.portal_pos),
+            transition: None,
             cancelled: data.cancelled,
         }
     }
@@ -526,11 +571,13 @@ impl ToFromWasmEvent
         }
     }
 
-    fn from_wasm_event(data: Self::Wit, _state: &mut PluginHostState) -> Self {
-        Self {
-            entity_id: data.entity_id,
-            cancelled: data.cancelled,
-        }
+    fn apply_wasm_event(&mut self, data: Self::Wit, _state: &mut PluginHostState) {
+        self.entity_id = data.entity_id;
+        self.cancelled = data.cancelled;
+    }
+
+    fn from_wasm_event(_event: Self::Wit, _state: &mut PluginHostState) -> Self {
+        panic!("EntityResurrectEvent comes from the server")
     }
 }
 
@@ -548,11 +595,20 @@ impl ToFromWasmEvent
         }
     }
 
+    fn apply_wasm_event(&mut self, event: Self::Wit, state: &mut PluginHostState) {
+        let returned = Self::from_wasm_event(event, state);
+        *self = Self {
+            projectile_id: self.projectile_id,
+            ..returned
+        };
+    }
+
     fn from_wasm_event(data: Self::Wit, _state: &mut PluginHostState) -> Self {
         Self {
             entity_id: data.entity_id,
             weapon_name: data.weapon_name,
             force: data.force,
+            projectile_id: 0,
             cancelled: data.cancelled,
         }
     }
@@ -707,13 +763,15 @@ impl ToFromWasmEvent
         }
     }
 
-    fn from_wasm_event(data: Self::Wit, _state: &mut PluginHostState) -> Self {
-        Self {
-            entity_id: data.entity_id,
-            new_entity_id: data.new_entity_id,
-            transform_reason: data.transform_reason,
-            cancelled: data.cancelled,
-        }
+    fn apply_wasm_event(&mut self, data: Self::Wit, _state: &mut PluginHostState) {
+        self.entity_id = data.entity_id;
+        self.new_entity_id = data.new_entity_id;
+        self.transform_reason = data.transform_reason;
+        self.cancelled = data.cancelled;
+    }
+
+    fn from_wasm_event(_event: Self::Wit, _state: &mut PluginHostState) -> Self {
+        panic!("EntityTransformEvent comes from the server")
     }
 }
 
@@ -829,13 +887,8 @@ impl ToFromWasmEvent for EntityChangeBlockEvent {
         self.new_block = data.new_block;
     }
 
-    fn from_wasm_event(data: Self::Wit, _state: &mut PluginHostState) -> Self {
-        Self {
-            entity_id: data.entity_id,
-            block_pos: from_wasm_block_position(data.block_pos),
-            new_block: data.new_block,
-            cancelled: data.cancelled,
-        }
+    fn from_wasm_event(_event: Self::Wit, _state: &mut PluginHostState) -> Self {
+        panic!("EntityChangeBlockEvent comes from the server")
     }
 }
 
@@ -862,15 +915,8 @@ impl ToFromWasmEvent for EntityDamageByBlockEvent {
         self.damage = data.damage;
     }
 
-    fn from_wasm_event(data: Self::Wit, state: &mut PluginHostState) -> Self {
-        Self {
-            world: consume_world(state, &data.target_world),
-            entity_id: data.entity_id,
-            damager_pos: data.damager_pos.map(from_wasm_block_position),
-            damage: data.damage,
-            cause: data.cause,
-            cancelled: data.cancelled,
-        }
+    fn from_wasm_event(_event: Self::Wit, _state: &mut PluginHostState) -> Self {
+        panic!("EntityDamageByBlockEvent comes from the server")
     }
 }
 
@@ -900,18 +946,8 @@ impl ToFromWasmEvent for EntityDamageByEntityEvent {
         self.damage = data.damage;
     }
 
-    fn from_wasm_event(data: Self::Wit, state: &mut PluginHostState) -> Self {
-        Self {
-            world: consume_world(state, &data.target_world),
-            entity_id: data.entity_id,
-            damager_id: data.damager_id,
-            shooter_uuid: data.shooter_uuid.as_ref().map(
-                <crate::bindings::pumpkin::plugin::uuid::Uuid as crate::uuid::UuidExt>::from_wit,
-            ),
-            damage: data.damage,
-            cause: data.cause,
-            cancelled: data.cancelled,
-        }
+    fn from_wasm_event(_event: Self::Wit, _state: &mut PluginHostState) -> Self {
+        panic!("EntityDamageByEntityEvent comes from the server")
     }
 }
 
@@ -932,13 +968,8 @@ impl ToFromWasmEvent for EntityDropItemEvent {
         self.cancelled = data.cancelled;
     }
 
-    fn from_wasm_event(data: Self::Wit, _state: &mut PluginHostState) -> Self {
-        Self {
-            entity_id: data.entity_id,
-            item_name: data.item_name,
-            count: data.count,
-            cancelled: data.cancelled,
-        }
+    fn from_wasm_event(_event: Self::Wit, _state: &mut PluginHostState) -> Self {
+        panic!("EntityDropItemEvent comes from the server")
     }
 }
 
@@ -984,12 +1015,8 @@ impl ToFromWasmEvent for EntityExhaustionEvent {
         self.exhaustion = data.exhaustion;
     }
 
-    fn from_wasm_event(data: Self::Wit, _state: &mut PluginHostState) -> Self {
-        Self {
-            entity_id: data.entity_id,
-            exhaustion: data.exhaustion,
-            cancelled: data.cancelled,
-        }
+    fn from_wasm_event(_event: Self::Wit, _state: &mut PluginHostState) -> Self {
+        panic!("EntityExhaustionEvent comes from the server")
     }
 }
 
@@ -1036,13 +1063,8 @@ impl ToFromWasmEvent for EntityKnockbackEvent {
         self.knockback = from_wasm_position(data.knockback);
     }
 
-    fn from_wasm_event(data: Self::Wit, _state: &mut PluginHostState) -> Self {
-        Self {
-            entity_id: data.entity_id,
-            hit_by_id: data.hit_by_id,
-            knockback: from_wasm_position(data.knockback),
-            cancelled: data.cancelled,
-        }
+    fn from_wasm_event(_event: Self::Wit, _state: &mut PluginHostState) -> Self {
+        panic!("EntityKnockbackEvent comes from the server")
     }
 }
 
@@ -1119,14 +1141,8 @@ impl ToFromWasmEvent for EntityPotionEffectEvent {
         self.amplifier = data.amplifier;
     }
 
-    fn from_wasm_event(data: Self::Wit, _state: &mut PluginHostState) -> Self {
-        Self {
-            entity_id: data.entity_id,
-            effect_name: data.effect_name,
-            duration: data.duration,
-            amplifier: data.amplifier,
-            cancelled: data.cancelled,
-        }
+    fn from_wasm_event(_event: Self::Wit, _state: &mut PluginHostState) -> Self {
+        panic!("EntityPotionEffectEvent comes from the server")
     }
 }
 
@@ -1299,12 +1315,8 @@ impl ToFromWasmEvent for FoodLevelChangeEvent {
         self.food_level = data.food_level;
     }
 
-    fn from_wasm_event(data: Self::Wit, _state: &mut PluginHostState) -> Self {
-        Self {
-            entity_id: data.entity_id,
-            food_level: data.food_level,
-            cancelled: data.cancelled,
-        }
+    fn from_wasm_event(_event: Self::Wit, _state: &mut PluginHostState) -> Self {
+        panic!("FoodLevelChangeEvent comes from the server")
     }
 }
 
@@ -1439,6 +1451,7 @@ impl ToFromWasmEvent for ProjectileHitEvent {
             entity_id: data.entity_id,
             hit_position: from_wasm_position(data.hit_position),
             hit_entity_id: data.hit_entity_id,
+            hit_block: None,
             cancelled: data.cancelled,
         }
     }
@@ -1646,6 +1659,7 @@ impl ToFromWasmEvent for VillagerReplenishTradeEvent {
         Self {
             entity_id: data.entity_id,
             restock_quantity: data.restock_quantity,
+            recipe_index: 0,
             cancelled: data.cancelled,
         }
     }
@@ -1866,16 +1880,8 @@ impl ToFromWasmEvent for EntityKnockbackByEntityEvent {
         self.z = data.z;
     }
 
-    fn from_wasm_event(data: Self::Wit, _state: &mut PluginHostState) -> Self {
-        Self {
-            entity_id: data.entity_id,
-            hit_by_id: data.hit_by_id,
-            force: data.force,
-            x: data.x,
-            y: data.y,
-            z: data.z,
-            cancelled: data.cancelled,
-        }
+    fn from_wasm_event(_event: Self::Wit, _state: &mut PluginHostState) -> Self {
+        panic!("EntityKnockbackByEntityEvent comes from the server")
     }
 }
 
@@ -2000,12 +2006,8 @@ impl ToFromWasmEvent for EntityUnleashEvent {
         self.reason = data.reason;
     }
 
-    fn from_wasm_event(data: Self::Wit, _state: &mut PluginHostState) -> Self {
-        Self {
-            entity_id: data.entity_id,
-            reason: data.reason,
-            cancelled: data.cancelled,
-        }
+    fn from_wasm_event(_event: Self::Wit, _state: &mut PluginHostState) -> Self {
+        panic!("EntityUnleashEvent comes from the server")
     }
 }
 
@@ -2083,13 +2085,8 @@ impl ToFromWasmEvent for LingeringPotionSplashEvent {
         self.cancelled = data.cancelled;
     }
 
-    fn from_wasm_event(data: Self::Wit, _state: &mut PluginHostState) -> Self {
-        Self {
-            entity_id: data.entity_id,
-            location: from_wasm_block_position(data.location),
-            potion_item: data.potion_item,
-            cancelled: data.cancelled,
-        }
+    fn from_wasm_event(_event: Self::Wit, _state: &mut PluginHostState) -> Self {
+        panic!("LingeringPotionSplashEvent comes from the server")
     }
 }
 
@@ -2166,14 +2163,8 @@ impl ToFromWasmEvent for PotionSplashEvent {
         self.cancelled = data.cancelled;
     }
 
-    fn from_wasm_event(data: Self::Wit, _state: &mut PluginHostState) -> Self {
-        Self {
-            entity_id: data.entity_id,
-            location: from_wasm_block_position(data.location),
-            potion_item: data.potion_item,
-            affected_entities: data.affected_entities,
-            cancelled: data.cancelled,
-        }
+    fn from_wasm_event(_event: Self::Wit, _state: &mut PluginHostState) -> Self {
+        panic!("PotionSplashEvent comes from the server")
     }
 }
 

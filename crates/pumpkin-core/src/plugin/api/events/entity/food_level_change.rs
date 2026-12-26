@@ -8,6 +8,9 @@ pub struct FoodLevelChangeEvent {
     pub entity_id: i32,
     /// The new food level.
     pub food_level: u8,
+
+    /// The food that is eaten.
+    pub item: Option<pumpkin_data::item_stack::ItemStack>,
 }
 
 impl FoodLevelChangeEvent {
@@ -16,6 +19,7 @@ impl FoodLevelChangeEvent {
         Self {
             entity_id,
             food_level,
+            item: None,
             cancelled: false,
         }
     }

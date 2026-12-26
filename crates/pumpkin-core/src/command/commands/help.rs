@@ -15,13 +15,14 @@ use pumpkin_util::permission::{Permission, PermissionDefault, PermissionRegistry
 use pumpkin_util::text::TextComponent;
 use pumpkin_util::text::click::ClickEvent;
 use pumpkin_util::text::color::{Color, NamedColor};
+use pumpkin_util::translation::{Locale, get_translation, get_translation_text};
 
 const NO_COMMANDS_ERROR_TYPE: LiteralCommandErrorType =
-    LiteralCommandErrorType::new("No commands are available to show help for");
+    LiteralCommandErrorType::new("pumpkin:commands.help.no_commands");
 const FAILED_ERROR_TYPE: CommandErrorType<0> =
     CommandErrorType::new("commands.help.failed", "commands.help.failed");
 const PLUGIN_NOT_FOUND_ERROR_TYPE: LiteralCommandErrorType =
-    LiteralCommandErrorType::new("Plugin not found or has no commands");
+    LiteralCommandErrorType::new("pumpkin:commands.help.plugin_not_found");
 
 const DESCRIPTION: &str = "Print a help message.";
 const PERMISSION: &str = "minecraft:command.help";
@@ -29,6 +30,18 @@ const PERMISSION: &str = "minecraft:command.help";
 const ARG: &str = "command";
 
 const COMMANDS_PER_PAGE: usize = 7;
+
+/// The description of a command, translated for Pumpkin's own commands.
+///
+/// A plugin command that took over the name of one of them keeps its own description.
+fn describe(command: &str, description: &str) -> TextComponent {
+    let key = format!("help.description.{command}");
+    if get_translation(&format!("pumpkin:{key}"), Locale::EnUs) == description {
+        TextComponent::pumpkin(key, [])
+    } else {
+        TextComponent::text(description.to_owned())
+    }
+}
 
 enum HelpArgument {
     CommandOrPlugin(String),
@@ -147,9 +160,20 @@ impl HelpCommandExecutor {
             TextComponent::text(">>>").color(Color::Named(NamedColor::Gray))
         };
 
-        let header_text = format!(" Help - Page {page}/{total_pages} ");
+        let locale = context.source.output.get_locale();
+        let header_text = format!(
+            " {} ",
+            get_translation_text(
+                "pumpkin:commands.help.page_title",
+                locale,
+                vec![
+                    TextComponent::text(page.to_string()).0,
+                    TextComponent::text(total_pages.to_string()).0
+                ]
+            )
+        );
 
-        let dashes = 52usize.saturating_sub(header_text.len() + 3) / 2;
+        let dashes = 52usize.saturating_sub(header_text.chars().count() + 3) / 2;
 
         let mut message = TextComponent::empty()
             .add_child(
@@ -170,10 +194,15 @@ impl HelpCommandExecutor {
                     .color_named(NamedColor::Gold)
                     .add_child(TextComponent::text(" - ").color_named(NamedColor::Yellow))
                     .add_child(
-                        TextComponent::text(description.to_owned() + "\n")
+                        describe(&command, description)
+                            .add_child(TextComponent::text("\n"))
                             .color_named(NamedColor::White),
                     )
-                    .add_child(TextComponent::text("    Usage: ").color_named(NamedColor::Yellow))
+                    .add_child(
+                        TextComponent::text("    ")
+                            .add_child(TextComponent::pumpkin("commands.help.usage", []))
+                            .color_named(NamedColor::Yellow),
+                    )
                     .add_child(
                         TextComponent::text(usage.into_string()).color_named(NamedColor::White),
                     )
@@ -184,7 +213,17 @@ impl HelpCommandExecutor {
             );
         }
 
-        let footer_text = format!(" Page {page}/{total_pages} ");
+        let footer_text = format!(
+            " {} ",
+            get_translation_text(
+                "pumpkin:commands.help.page",
+                locale,
+                vec![
+                    TextComponent::text(page.to_string()).0,
+                    TextComponent::text(total_pages.to_string()).0
+                ]
+            )
+        );
         message = message
             .add_child(
                 TextComponent::text("-".repeat(dashes) + " ").color_named(NamedColor::Yellow),
@@ -212,9 +251,17 @@ impl HelpCommandExecutor {
         };
 
         let command_with_slash = format!("/{command}");
-        let header_text = format!(" Help - /{command} ");
+        let locale = context.source.output.get_locale();
+        let header_text = format!(
+            " {} ",
+            get_translation_text(
+                "pumpkin:commands.help.command_title",
+                locale,
+                vec![TextComponent::text(command_with_slash.clone()).0]
+            )
+        );
 
-        let dashes = 52usize.saturating_sub(header_text.len()) / 2;
+        let dashes = 52usize.saturating_sub(header_text.chars().count()) / 2;
 
         let mut message = TextComponent::empty()
             .add_child(
@@ -226,7 +273,7 @@ impl HelpCommandExecutor {
                     .color_named(NamedColor::Yellow),
             )
             .add_child(
-                TextComponent::text("Command: ")
+                TextComponent::pumpkin("commands.help.command", [])
                     .color_named(NamedColor::Aqua)
                     .add_child(
                         TextComponent::text(command_with_slash.clone())
@@ -239,15 +286,16 @@ impl HelpCommandExecutor {
                     }),
             )
             .add_child(
-                TextComponent::text("Description: ")
+                TextComponent::pumpkin("commands.help.command_description", [])
                     .color_named(NamedColor::Aqua)
                     .add_child(
-                        TextComponent::text(format!("{description}\n"))
+                        describe(command, description)
+                            .add_child(TextComponent::text("\n"))
                             .color_named(NamedColor::White),
                     ),
             )
             .add_child(
-                TextComponent::text("Usage: ")
+                TextComponent::pumpkin("commands.help.usage", [])
                     .color_named(NamedColor::Aqua)
                     .add_child(
                         TextComponent::text(format!("{usage}\n")).color_named(NamedColor::White),
@@ -275,8 +323,16 @@ impl HelpCommandExecutor {
             return Err(PLUGIN_NOT_FOUND_ERROR_TYPE.create_without_context());
         }
 
-        let header_text = format!(" Help - Plugin: {plugin_name} ");
-        let dashes = 52usize.saturating_sub(header_text.len() + 3) / 2;
+        let locale = context.source.output.get_locale();
+        let header_text = format!(
+            " {} ",
+            get_translation_text(
+                "pumpkin:commands.help.plugin_title",
+                locale,
+                vec![TextComponent::text(plugin_name.to_string()).0]
+            )
+        );
+        let dashes = 52usize.saturating_sub(header_text.chars().count() + 3) / 2;
 
         let mut message = TextComponent::empty()
             .add_child(
@@ -296,10 +352,15 @@ impl HelpCommandExecutor {
                     .color_named(NamedColor::Gold)
                     .add_child(TextComponent::text(" - ").color_named(NamedColor::Yellow))
                     .add_child(
-                        TextComponent::text(description.to_owned() + "\n")
+                        describe(&command, description)
+                            .add_child(TextComponent::text("\n"))
                             .color_named(NamedColor::White),
                     )
-                    .add_child(TextComponent::text("    Usage: ").color_named(NamedColor::Yellow))
+                    .add_child(
+                        TextComponent::text("    ")
+                            .add_child(TextComponent::pumpkin("commands.help.usage", []))
+                            .color_named(NamedColor::Yellow),
+                    )
                     .add_child(
                         TextComponent::text(usage.into_string()).color_named(NamedColor::White),
                     )

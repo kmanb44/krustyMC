@@ -3,6 +3,7 @@ use crate::command::context::command_context::CommandContext;
 use crate::command::errors::error_types::CommandErrorType;
 use crate::command::node::dispatcher::CommandDispatcher;
 use crate::command::node::{CommandExecutor, CommandExecutorResult};
+use crate::entity::EntityBase;
 
 use pumpkin_util::permission::{Permission, PermissionDefault, PermissionRegistry};
 use pumpkin_util::text::TextComponent;
@@ -54,6 +55,16 @@ impl CommandExecutor for DifficultySetExecutor {
         }
 
         server.set_difficulty(difficulty, true);
+        for world in server.worlds.load().iter() {
+            let _ = crate::plugin::api::events::small::Small::Difficulty.ask(world, |event| {
+                event.entity = context
+                    .source
+                    .entity
+                    .as_ref()
+                    .map(|entity| entity.get_entity().entity_id);
+                event.text = difficulty.name().to_uppercase();
+            });
+        }
 
         let effective = server.get_difficulty();
 

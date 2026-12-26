@@ -13,4 +13,7 @@ pub struct EntityKnockbackEvent {
 
     /// The knockback vector.
     pub knockback: Vector3<f64>,
+
+    /// Why, as `EntityKnockbackEvent.KnockbackCause` calls it.
+    pub cause: &'static str,
 }

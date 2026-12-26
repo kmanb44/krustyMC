@@ -114,7 +114,7 @@ impl BlockBehaviour for FrogspawnBlock {
                     .persistence_required
                     .store(true, std::sync::atomic::Ordering::Relaxed);
             }
-            args.world.spawn_entity(tadpole);
+            args.world.spawn_creature(tadpole, crate::plugin::api::events::entity::creature_spawn::CreatureSpawnReason::Metamorphosis, None);
         }
     }
 

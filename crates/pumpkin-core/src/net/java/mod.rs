@@ -154,6 +154,10 @@ pub struct JavaClient {
     pub packet_limiter: PacketRateLimiter,
     /// ID of the last vehicle ridden by this player.
     pub last_vehicle_id: AtomicCell<Option<i32>>,
+    /// Vanilla `dropSpamThrottler`: creative item drops, raised per drop and lowered each tick.
+    pub drop_spam_count: AtomicI32,
+    /// Vanilla `vehicleFirstGood*`: the controlled vehicle's position at the start of the tick.
+    pub vehicle_first_good_pos: AtomicCell<pumpkin_util::math::vector3::Vector3<f64>>,
     /// Whether the player was floating on their last move packet.
     pub client_is_floating: AtomicBool,
     /// Consecutive ticks the player has been floating on foot.
@@ -164,6 +168,15 @@ pub struct JavaClient {
     pub above_ground_vehicle_tick_count: AtomicI32,
     /// Vanilla `suspendFlushingOnServerThread`.
     suspend_flushing: Arc<AtomicBool>,
+}
+
+/// The vanilla reason for a packet that could not be read or makes no sense.
+pub(crate) fn packet_error() -> TextComponent {
+    TextComponent::translate_cross(
+        pumpkin_data::translation::java::DISCONNECT_PACKETERROR,
+        pumpkin_data::translation::java::DISCONNECT_PACKETERROR,
+        [],
+    )
 }
 
 impl JavaClient {
@@ -203,6 +216,8 @@ impl JavaClient {
             pending_block_entity_resync: std::sync::Mutex::new(Vec::new()),
             packet_limiter: pending.packet_limiter,
             last_vehicle_id: AtomicCell::new(None),
+            drop_spam_count: AtomicI32::new(0),
+            vehicle_first_good_pos: AtomicCell::new(pumpkin_util::math::vector3::Vector3::default()),
             client_is_floating: AtomicBool::new(false),
             above_ground_tick_count: AtomicI32::new(0),
             client_vehicle_is_floating: AtomicBool::new(false),
@@ -336,15 +351,7 @@ impl JavaClient {
                             self.gameprofile.name,
                             self.packet_limiter.max_rate()
                         );
-                        self.kick(TextComponent::text(
-                            server
-                                .advanced_config
-                                .networking
-                                .java
-                                .packet_limiter
-                                .kick_message
-                                .clone(),
-                        ))
+                        self.kick(crate::net::packet_spam_reason(&server.advanced_config.networking.java.packet_limiter.kick_message))
                         .await;
                         break;
                     }
@@ -384,11 +391,12 @@ impl JavaClient {
         let Some(player) = player.as_ref() else {
             return outcome;
         };
-        let Some(server) = player.world().server.upgrade() else {
+        let world = player.world();
+        let Some(server) = world.server.upgrade() else {
             return outcome;
         };
 
-        let valid_chunks = ChunkSend::filter(&server, &player.world(), chunks).await;
+        let valid_chunks = ChunkSend::filter(&server, &world, chunks).await;
         outcome.record_cancelled(chunks, &valid_chunks);
         if valid_chunks.is_empty() {
             return outcome;
@@ -398,7 +406,8 @@ impl JavaClient {
             .map(|chunk| Vector2::new(chunk.x, chunk.z))
             .collect();
 
-        let level = player.world().level.clone();
+        let has_skylight = world.dimension.has_skylight;
+        let level = world.level.clone();
         let (tx, rx) = oneshot::channel();
         server.compute_pool.spawn(move || {
             let mut serialized = Vec::with_capacity(valid_chunks.len());
@@ -412,7 +421,7 @@ impl JavaClient {
                     continue;
                 }
                 let biomes = chunk_data::section_biomes(&chunk, &level);
-                if let Err(err) = CChunkData::new(&chunk, &biomes)
+                if let Err(err) = CChunkData::new(&chunk, &biomes, has_skylight)
                     .write_packet_data(&mut buf, &CURRENT_MC_VERSION)
                 {
                     error!("Failed to write chunk data: {err:?}");
@@ -572,6 +581,28 @@ impl JavaClient {
         (frame_packet(event.packet_id, &event.payload), extras)
     }
 
+    /// The stonecutter recipes, and what smithing tables, furnaces and the like take.
+    /// shortcut: item ids are not translated for older clients, so those get nothing.
+    pub fn send_recipe_data(&self, dynamic: &[pumpkin_protocol::codec::recipe::DynamicRecipe]) {
+        let version = self.version.load();
+        if version < pumpkin_data::packet::CURRENT_MC_VERSION {
+            return;
+        }
+        match pumpkin_protocol::java::client::play::recipe_data(
+            dynamic,
+            &crate::server::recipe::is_cooking_removed,
+            version,
+        ) {
+            Ok(data) => {
+                let packet = pumpkin_protocol::java::client::play::CUpdateRecipes::new(&data);
+                if let Ok(data) = self.serialize_packet(&packet) {
+                    self.try_enqueue_packet(data);
+                }
+            }
+            Err(error) => tracing::warn!("Could not write the recipes: {error}"),
+        }
+    }
+
     pub fn try_enqueue_packet(&self, packet_data: Bytes) {
         self.try_enqueue_packet_data(packet_data);
     }
@@ -656,14 +687,19 @@ impl JavaClient {
                     Err(err) => {
                         if !matches!(err, PacketDecodeError::ConnectionClosed) {
                             debug!("Failed to decode packet from client {}: {}", self.id, err);
-                            let text = format!("Error while reading incoming packet {err}");
-                            self.kick(TextComponent::text(text)).await;
+                            self.kick(packet_error()).await;
                         }
                         None
                     }
                 }
             }
         }
+    }
+
+    /// Kicks a client whose packet makes no sense; `detail` only goes to the log.
+    pub fn kick_invalid_packet(&self, detail: &str) {
+        warn!("Client {} sent an invalid packet: {detail}", self.id);
+        self.try_kick(&packet_error());
     }
 
     /// Disconnect packet for the current state. `None` in handshake/status.
@@ -677,8 +713,8 @@ impl JavaClient {
                 self.serialize_packet(&packet).ok()
             }
             ConnectionState::Config => {
-                let reason_text = reason.clone().get_text();
-                let packet = CConfigDisconnect::new(&reason_text);
+                let reason = serde_json::to_string(&reason.0).unwrap_or_default();
+                let packet = CConfigDisconnect::new(&reason);
                 self.serialize_packet(&packet).ok()
             }
             ConnectionState::Play => {
@@ -1160,6 +1196,7 @@ impl JavaClient {
                     &mut payload,
                     &version,
                 )?);
+                player.prepare_result();
             }
             id if id == SSetHeldItem::to_id(version) => {
                 self.handle_set_held_item(
@@ -1169,10 +1206,18 @@ impl JavaClient {
                 );
             }
             id if id == SSetCreativeSlot::to_id(version) => {
-                self.handle_set_creative_slot(
-                    player,
-                    SSetCreativeSlot::read(&mut payload, &version)?,
-                )?;
+                // An item Pumpkin can't decode (seen with shulker boxes) drops this packet instead
+                // of kicking the player; the bytes are logged so the decoder can be fixed.
+                match SSetCreativeSlot::read(&mut payload, &version) {
+                    Ok(packet) => self.handle_set_creative_slot(player, packet)?,
+                    Err(e) => {
+                        let hex: String =
+                            packet.payload.iter().map(|b| format!("{b:02x}")).collect();
+                        tracing::warn!(
+                            "Ignored a creative slot packet Pumpkin can't decode ({e}): {hex}"
+                        );
+                    }
+                }
             }
             id if id == SSwingArm::to_id(version) => {
                 self.handle_swing_arm(server, player, &SSwingArm::read(&mut payload, &version)?);
@@ -1204,8 +1249,8 @@ impl JavaClient {
                 self.handle_cookie_response(&SPCookieResponse::read(&mut payload, &version)?);
             }
             id if id == SCloseContainer::to_id(version) => {
-                let _ = SCloseContainer::read(&mut payload, &version)?;
-                self.handle_close_container(player);
+                let packet = SCloseContainer::read(&mut payload, &version)?;
+                self.handle_close_container(player, packet.window_id.0);
             }
             id if id == SChunkBatch::to_id(version) => {
                 self.handle_chunk_batch(player, &SChunkBatch::read(&mut payload, &version)?);
@@ -1291,6 +1336,7 @@ impl JavaClient {
             id if id == SPlaceRecipe::to_id(version) => {
                 let packet = SPlaceRecipe::read(&mut payload, &version)?;
                 self.handle_place_recipe(server, player, &packet);
+                player.prepare_result();
             }
             id if id
                 == pumpkin_protocol::java::server::play::SCustomClickAction::to_id(version) =>

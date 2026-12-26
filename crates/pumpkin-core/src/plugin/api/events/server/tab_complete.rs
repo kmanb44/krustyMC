@@ -4,6 +4,8 @@ use pumpkin_macros::{Event, cancellable};
 #[cancellable]
 #[derive(Event, Clone)]
 pub struct TabCompleteEvent {
+    /// Who asks; the console when there is none.
+    pub player: Option<std::sync::Arc<crate::entity::player::Player>>,
     /// Buffer / text being completed.
     pub buffer: String,
     /// Completion suggestions.
@@ -14,6 +16,7 @@ impl TabCompleteEvent {
     #[must_use]
     pub const fn new(buffer: String, completions: Vec<String>) -> Self {
         Self {
+            player: None,
             buffer,
             completions,
             cancelled: false,

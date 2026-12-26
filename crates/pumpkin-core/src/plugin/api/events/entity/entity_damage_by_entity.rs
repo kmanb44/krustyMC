@@ -25,4 +25,17 @@ pub struct EntityDamageByEntityEvent {
 
     /// The damage cause.
     pub cause: String,
+
+    /// What the cooldown after the last hit, freezing, the helmet, blocking, armor, resistance, enchantments and
+    /// absorption add to the damage; negative where they take from it.
+    pub modifiers: Vec<f32>,
+
+    /// The entity behind it, such as the shooter of an arrow.
+    pub causing_id: Option<i32>,
+
+    /// A hit of a sweeping sword on someone nearby.
+    pub sweep: bool,
+
+    /// A player's critical hit.
+    pub critical: bool,
 }

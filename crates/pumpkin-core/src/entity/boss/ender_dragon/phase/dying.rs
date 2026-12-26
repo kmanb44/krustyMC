@@ -129,10 +129,13 @@ impl super::Phase for DyingPhase {
             ExperienceOrbEntity::spawn(&world, pos, (xp_count as f32 * 0.2) as u32);
 
             if let Some(ref fight_mutex) = world.dragon_fight {
-                fight_mutex
+                let egg_pos = fight_mutex
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner)
                     .set_dragon_killed(&world, entity.entity_uuid);
+                if let Some(egg_pos) = egg_pos {
+                    crate::world::dragon_fight::place_dragon_egg(&world, egg_pos);
+                }
             }
             for part in &dragon.parts {
                 part.entity.remove();

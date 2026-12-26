@@ -164,7 +164,11 @@ impl AllayEntity {
             .store(true, Ordering::Relaxed);
         child.set_duplication_cooldown(DUPLICATION_COOLDOWN_TICKS);
         self.set_duplication_cooldown(DUPLICATION_COOLDOWN_TICKS);
-        world.spawn_entity(child);
+        world.spawn_creature(
+            child,
+            crate::plugin::api::events::entity::creature_spawn::CreatureSpawnReason::Duplication,
+            None,
+        );
     }
 
     fn add_item(&self, stack: &mut ItemStack) {
@@ -520,7 +524,7 @@ impl Mob for AllayEntity {
         let entity = self.get_entity();
         let tick = entity.tick_count.load(Ordering::Relaxed);
         if !self.mob_entity.living_entity.is_dead_or_dying() && tick % 10 == 0 {
-            self.mob_entity.living_entity.heal_naturally(1.0);
+            self.mob_entity.living_entity.heal_naturally(1.0, "REGEN");
         }
         if self.is_dancing()
             && tick % 20 == 0

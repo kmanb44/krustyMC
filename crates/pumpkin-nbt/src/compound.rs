@@ -208,6 +208,16 @@ impl NbtCompound {
         }
     }
 
+    /// Reads any numeric tag using vanilla's `NumericTag.byteValue`.
+    #[must_use]
+    pub fn get_numeric_byte(&self, name: &str) -> Option<i8> {
+        match self.get(name)? {
+            NbtTag::Float(value) => Some(value.floor() as i8),
+            NbtTag::Double(value) => Some(value.floor() as i8),
+            tag => tag.as_numeric_int().map(|value| value as i8),
+        }
+    }
+
     /// Returns the named byte value, or `None` if the tag is absent or has another type.
     #[must_use]
     pub fn get_byte(&self, name: &str) -> Option<i8> {
@@ -471,6 +481,18 @@ impl Display for NbtTag {
 mod tests {
     use super::NbtCompound;
     use uuid::Uuid;
+
+    #[test]
+    fn numeric_short_saturates_floating_point_tags() {
+        let mut nbt = NbtCompound::new();
+        nbt.put_float("high", 32_768.0);
+        nbt.put_double("low", -32_768.5);
+        nbt.put_int("integer", 32_768);
+
+        assert_eq!(nbt.get_numeric_short("high"), Some(i16::MAX));
+        assert_eq!(nbt.get_numeric_short("low"), Some(i16::MIN));
+        assert_eq!(nbt.get_numeric_short("integer"), Some(i16::MIN));
+    }
 
     #[test]
     fn uuid_int_array_round_trip() {

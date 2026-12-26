@@ -1,3 +1,4 @@
+use crate::entity::combat;
 use pumpkin_data::particle::Particle;
 use pumpkin_data::potion::Effect;
 use pumpkin_data::tag::{self, Taggable};
@@ -57,7 +58,9 @@ use pumpkin_inventory::entity_equipment::EntityEquipment;
 use pumpkin_nbt::compound::NbtCompound;
 use pumpkin_nbt::tag::NbtTag;
 use pumpkin_protocol::codec::var_int::VarInt;
-use pumpkin_protocol::java::client::play::{CHurtAnimation, CSwingArm, CTakeItemEntity};
+use pumpkin_protocol::java::client::play::{
+    CEntityStatus, CHurtAnimation, CSwingArm, CTakeItemEntity,
+};
 use pumpkin_protocol::{
     codec::item_stack_seralizer::ItemStackSerializer,
     java::client::play::{CSetEquipment, MetadataSerializer},
@@ -118,6 +121,8 @@ pub struct LivingEntity {
     pub jumping_cooldown: AtomicU8,
 
     pub climbing: AtomicBool,
+    /// Off when a plugin wants it to neither push nor be pushed.
+    pub collidable: AtomicBool,
 
     /// The position where the entity was last climbing, used for death messages
     pub climbing_pos: AtomicCell<Option<BlockPos>>,
@@ -256,6 +261,11 @@ pub(crate) fn is_allowed_by_team_rules(
 pub struct EffectSource<'a> {
     pub direct: &'a dyn EntityBase,
     pub owner: Option<&'a dyn EntityBase>,
+}
+
+thread_local! {
+    /// Set while only looking at what a hit would do.
+    static PREVIEW: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 impl LivingEntity {
@@ -544,6 +554,7 @@ impl LivingEntity {
             discard_friction: AtomicBool::new(false),
             jumping_cooldown: AtomicU8::new(0),
             climbing: AtomicBool::new(false),
+            collidable: AtomicBool::new(true),
             climbing_pos: AtomicCell::new(None),
             last_hurt_by_mob: AtomicCell::new(None),
             last_hurt_by_mob_timestamp: AtomicI32::new(0),
@@ -636,14 +647,13 @@ impl LivingEntity {
             .copied()
             .collect();
 
-        let mut succeeded = false;
-        for effect in effects {
-            if self.remove_effect(effect) {
-                succeeded = true;
+        crate::entity::effect::clearing(|| {
+            let mut succeeded = false;
+            for effect in effects {
+                succeeded |= self.remove_effect(effect);
             }
-        }
-
-        succeeded
+            succeeded
+        })
     }
 
     pub fn get_last_hurt_by_player(&self) -> Option<Arc<crate::entity::player::Player>> {
@@ -925,12 +935,39 @@ impl LivingEntity {
         if stack.is_empty() {
             return;
         }
-        let Some(modifiers) = stack.get_data_component::<AttributeModifiersImpl>() else {
-            return;
-        };
-
         let mut applied = Vec::new();
-        for item_mod in modifiers.attribute_modifiers.iter() {
+        // Vanilla `getEquipmentEffectModifiers` also applies each enchantment's attribute effect,
+        // with the id suffixed by the slot (`EnchantmentAttributeEffect#idForSlot`).
+        crate::enchantment::EnchantmentHelper::run_iteration_on_item(
+            stack,
+            |enchantment, level| {
+                if !enchantment
+                    .slots
+                    .iter()
+                    .any(|modifier_slot| attribute_modifier_slot_matches(modifier_slot, slot))
+                {
+                    return;
+                }
+                let Some((attribute, id, amount, operation)) =
+                    enchantment_attribute_effect(enchantment, level)
+                else {
+                    return;
+                };
+                let modifier_id = format!("{id}/{}", equipment_slot_serialized_name(slot));
+                self.update_attribute(attribute, |inst| {
+                    inst.add_or_replace_modifier(Modifier {
+                        id: modifier_id.clone(),
+                        amount,
+                        operation,
+                    });
+                });
+                applied.push((attribute.id, modifier_id));
+                push_unique_attribute(touched, attribute);
+            },
+        );
+
+        let modifiers = stack.get_data_component::<AttributeModifiersImpl>();
+        for item_mod in modifiers.iter().flat_map(|m| m.attribute_modifiers.iter()) {
             if !attribute_modifier_slot_matches(&item_mod.slot, slot) {
                 continue;
             }
@@ -984,6 +1021,7 @@ impl LivingEntity {
                 self.entity.entity_id,
                 approved.item.registry_key.to_string(),
                 planned,
+                item.get_entity().entity_id,
             )
         }) {
             return None;
@@ -1048,13 +1086,17 @@ impl LivingEntity {
     // so a cancelled `EntityPickupItemEvent` still picks up. They should fire it first and stop on `false`.
     /// Picks up a non-item entity such as an XP orb or arrow.
     pub fn pickup(&self, item: &Entity, stack_amount: u32) -> bool {
-        if self.entity.world.load().cancelled_by_plugin(|| {
-            crate::plugin::api::events::entity::entity_pickup_item::EntityPickupItemEvent::new(
-                self.entity.entity_id,
-                item.entity_type.id.to_string(),
-                stack_amount as u8,
-            )
-        }) {
+        // Bukkit has other events for arrows and experience.
+        if item.entity_type == &EntityType::ITEM
+            && self.entity.world.load().cancelled_by_plugin(|| {
+                crate::plugin::api::events::entity::entity_pickup_item::EntityPickupItemEvent::new(
+                    self.entity.entity_id,
+                    item.entity_type.id.to_string(),
+                    stack_amount as u8,
+                    item.entity_id,
+                )
+            })
+        {
             return false;
         }
 
@@ -1097,7 +1139,17 @@ impl LivingEntity {
         }
     }
 
+    pub(crate) fn is_using_item(&self) -> bool {
+        self.livings_flags.load(Ordering::Relaxed) & Self::USING_ITEM_FLAG != 0
+    }
+
     pub fn set_active_hand(&self, hand: Hand, stack: ItemStack, duration: i32) {
+        if !stack.is_empty() && !self.is_using_item() {
+            self.replace_active_hand(hand, stack, duration);
+        }
+    }
+
+    pub(super) fn replace_active_hand(&self, hand: Hand, stack: ItemStack, duration: i32) {
         let is_blocking = stack.get_data_component::<BlocksAttacksImpl>().is_some();
         self.cause_use_vibration(
             &stack,
@@ -1195,6 +1247,45 @@ impl LivingEntity {
         self.entity.send_bedrock_actor_data(&meta);
     }
 
+    /// Fires the event for food or a drink that is used up now. Returns what to apply, `None` if a
+    /// plugin cancelled it.
+    fn consume_allowed(
+        &self,
+        player: &crate::entity::player::Player,
+        item: ItemStack,
+    ) -> Option<ItemStack> {
+        let world = self.entity.world.load();
+        let (Some(server), Some(player)) = (
+            world.server.upgrade(),
+            world.get_player_by_id(player.entity_id()),
+        ) else {
+            return Some(item);
+        };
+        let hand = self
+            .active_hand
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .unwrap_or(Hand::Right);
+        let mut event =
+            crate::plugin::api::events::player::player_item_consume::PlayerItemConsumeEvent::new(
+                player.clone(),
+                item,
+                hand,
+            );
+        event = server.plugin_manager.fire_blocking(&server, event);
+        if !event.cancelled {
+            return Some(event.item);
+        }
+        // The client already finished eating, so give it the real state back.
+        let slot = match hand {
+            Hand::Right => player.inventory.get_selected_slot() as usize,
+            Hand::Left => PlayerInventory::OFF_HAND_SLOT,
+        };
+        player.sync_hand_slot(slot, player.inventory.get_stack_in_hand(hand));
+        player.send_health();
+        None
+    }
+
     pub fn clear_active_hand(&self) {
         let prev = self
             .item_in_use
@@ -1277,6 +1368,11 @@ impl LivingEntity {
     /// Kept for parity, the tick and respawn paths already treat 0 health like vanilla.
     // TODO: config option to prevent this (clamp the amount or run the real death flow).
     pub fn heal(&self, additional_health: f32) {
+        self.heal_because(additional_health, "CUSTOM");
+    }
+
+    /// Heals; `reason` is what Bukkit calls it.
+    pub fn heal_because(&self, additional_health: f32, reason: &'static str) {
         if self.health.load() <= 0.0 || additional_health == 0.0 {
             return;
         }
@@ -1285,6 +1381,7 @@ impl LivingEntity {
                 self.entity.entity_id,
                 additional_health,
             );
+        event.reason = reason;
         if let Some(server) = self.entity.world.load().server.upgrade() {
             event = server.plugin_manager.fire_blocking(&server, event);
             if event.cancelled {
@@ -1294,13 +1391,13 @@ impl LivingEntity {
         // A handler may have changed health, or killed the entity.
         let health = self.health.load();
         if health > 0.0 {
-            self.set_health(health + additional_health);
+            self.set_health(health + event.amount);
         }
     }
 
-    pub fn heal_naturally(&self, additional_health: f32) {
+    pub fn heal_naturally(&self, additional_health: f32, reason: &'static str) {
         if additional_health > 0.0 && self.can_heal_naturally() {
-            self.heal(additional_health);
+            self.heal_because(additional_health, reason);
         }
     }
 
@@ -1542,11 +1639,14 @@ impl LivingEntity {
         };
         if is_harm == self.is_inverted_heal_and_harm() {
             let amount = scaled(4);
-            self.heal(if scale.is_none() {
-                amount.max(0.0)
-            } else {
-                amount
-            });
+            self.heal_because(
+                if scale.is_none() {
+                    amount.max(0.0)
+                } else {
+                    amount
+                },
+                "MAGIC",
+            );
         } else if let Some(dyn_self) = self
             .entity
             .world
@@ -1589,9 +1689,11 @@ impl LivingEntity {
             lock.keys().copied().collect()
         };
 
-        for effect_type in effects_to_remove {
-            self.remove_effect(effect_type);
-        }
+        crate::entity::effect::clearing(|| {
+            for effect_type in effects_to_remove {
+                self.remove_effect(effect_type);
+            }
+        });
     }
 
     pub const fn entity_id(&self) -> i32 {
@@ -1636,6 +1738,40 @@ impl LivingEntity {
             .any(|(status, tag)| effect.effect_type == *status && entity_type.has_tag(tag))
     }
 
+    /// Asks plugins about an effect that comes, changes or goes. `None` when they refuse, else whether the new one replaces the old.
+    fn ask_effect(
+        &self,
+        old: Option<&Effect>,
+        new: Option<&Effect>,
+        source: Option<&dyn EntityBase>,
+        overrides: bool,
+    ) -> Option<bool> {
+        let shown = new.or(old)?;
+        let Some(server) = self.entity.world.load().server.upgrade() else {
+            return Some(overrides);
+        };
+        let why = crate::entity::effect::why();
+        let event =
+            crate::plugin::api::events::entity::entity_potion_effect::EntityPotionEffectEvent::new(
+                self.entity.entity_id,
+                shown.effect_type.translation_key.to_string(),
+                shown.duration,
+                shown.amplifier,
+                old.cloned(),
+                new.cloned(),
+                why.cause,
+                source
+                    .map(|source| source.get_entity().entity_id)
+                    .or(why.source_id),
+                why.clearing,
+                overrides,
+            );
+        let event = crate::entity::mob::without_waiting_for_brains(|| {
+            server.plugin_manager.fire_blocking(&server, event)
+        });
+        (!event.cancelled).then_some(event.override_effect)
+    }
+
     pub fn add_effect(&self, effect: Effect) -> bool {
         self.add_effect_with_source(effect, None)
     }
@@ -1645,17 +1781,14 @@ impl LivingEntity {
             return false;
         }
 
-        let mut effect_event =
-            crate::plugin::api::events::entity::entity_potion_effect::EntityPotionEffectEvent::new(
-                self.entity.entity_id,
-                effect.effect_type.translation_key.to_string(),
-                effect.duration,
-                effect.amplifier,
-            );
-        if let Some(server) = self.entity.world.load().server.upgrade() {
-            effect_event = server.plugin_manager.fire_blocking(&server, effect_event);
-        }
-        if effect_event.cancelled {
+        let old = self.get_effect(effect.effect_type);
+        let overrides = old
+            .clone()
+            .is_some_and(|old| update_effect(&mut vec![old], 0, &effect));
+        let Some(replace) = self.ask_effect(old.as_ref(), Some(&effect), source, overrides) else {
+            return false;
+        };
+        if overrides && !replace {
             return false;
         }
 
@@ -1886,6 +2019,12 @@ impl LivingEntity {
     }
 
     pub fn remove_effect(&self, effect_type: &'static StatusEffect) -> bool {
+        if let Some(old) = self.get_effect(effect_type)
+            && self.ask_effect(Some(&old), None, None, false).is_none()
+        {
+            return false;
+        }
+
         // Remove the effect
         let succeeded = {
             let mut active = self
@@ -2240,7 +2379,9 @@ impl LivingEntity {
     }
 
     pub(crate) fn push_entities(&self, dyn_self: &dyn EntityBase) {
-        if dyn_self.get_mob().is_some_and(|mob| !mob.pushes_entities()) {
+        if dyn_self.get_mob().is_some_and(|mob| !mob.pushes_entities())
+            || !self.collidable.load(Relaxed)
+        {
             return;
         }
 
@@ -2256,6 +2397,9 @@ impl LivingEntity {
                 if entity_ref.entity_id == self.entity.entity_id
                     || entity.is_spectator()
                     || !entity.is_pushable()
+                    || entity
+                        .get_living_entity()
+                        .is_some_and(|living| !living.collidable.load(Relaxed))
                 {
                     return false;
                 }
@@ -2719,6 +2863,14 @@ impl LivingEntity {
     }
 
     fn jump(&self, caller: &dyn EntityBase) {
+        if crate::plugin::api::events::small::Small::Jump.is_refused(
+            &self.entity.world.load(),
+            |event| {
+                event.entity = Some(self.entity.entity_id);
+            },
+        ) {
+            return;
+        }
         let mob = caller.get_mob();
         self.jump_from_ground(mob.map_or(1.0, crate::entity::mob::Mob::jump_power_multiplier));
         if let Some(mob) = mob {
@@ -3050,11 +3202,9 @@ impl LivingEntity {
 
             self.update_death_stats(&*dyn_self, kill_credit.as_deref());
 
-            self.make_voice_sound(&*dyn_self, self.death_sound(&*dyn_self));
             let perished = killer
                 .and_then(EntityBase::get_mob)
                 .is_none_or(|mob| mob.killed_entity(&*dyn_self));
-            world.send_entity_status(&self.entity, EntityStatus::Death, ActorEventID::Death);
             let looting_level;
             let tool = if let Some(cause_ent) = cause {
                 if let Some(player) = cause_ent
@@ -3108,32 +3258,72 @@ impl LivingEntity {
             }
 
             let should_drop_loot = perished && dyn_self.should_drop_loot();
-            if should_drop_loot {
-                self.drop_loot(&*dyn_self, &params);
-            }
-
-            // Award experience
-            if perished
-                && params.killed_by_player.unwrap_or(false)
-                && world.level_info.load().game_rules.mob_drops
-                && dyn_self.should_drop_experience()
-            {
-                let amount = dyn_self.get_experience_reward(killer);
-                if amount > 0 {
-                    ExperienceOrbEntity::spawn(&world, self.entity.pos.load(), amount);
+            let victim = dyn_self.get_player();
+            let equipment = self
+                .entity_equipment
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .equipment
+                .clone();
+            let dropped = crate::world::World::collect_drops(|| {
+                if should_drop_loot {
+                    self.drop_loot(&*dyn_self, &params);
+                    if victim.is_none() {
+                        self.drop_equipment(looting_level);
+                    }
                 }
+                if perished && let Some(mob) = dyn_self.get_mob() {
+                    mob.drop_inventory();
+                }
+            });
+            // Vanilla players always leave experience, mobs only after a player hit them.
+            let experience = if victim.is_some()
+                || (perished
+                    && params.killed_by_player.unwrap_or(false)
+                    && world.level_info.load().game_rules.mob_drops
+                    && dyn_self.should_drop_experience())
+            {
+                dyn_self.get_experience_reward(killer) as i32
+            } else {
+                0
+            };
+            let death = crate::plugin::api::events::entity::entity_death::Death {
+                damage_type,
+                direct_entity_id: source.or(cause).map(|e| e.get_entity().entity_id),
+                causing_entity_id: killer.map(|e| e.get_entity().entity_id),
+                drops: Vec::new(),
+                revive_health: None,
+            };
+
+            let result = if victim.is_some() {
+                self.player_death(&*dyn_self, death, dropped, experience, source, cause)
+            } else {
+                self.entity_death(&*dyn_self, death, dropped, experience, source, cause)
+            };
+            let experience = match result {
+                Ok(experience) => experience,
+                Err(health) => {
+                    // A plugin cancelled the death.
+                    if victim.is_none() {
+                        self.entity_equipment
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner)
+                            .equipment = equipment;
+                    }
+                    self.dead.store(false, Relaxed);
+                    self.set_health(health.unwrap_or_else(|| self.get_max_health()));
+                    if let Some(player) = victim {
+                        player.send_health();
+                    }
+                    return;
+                }
+            };
+            if experience > 0 {
+                ExperienceOrbEntity::spawn(&world, self.entity.pos.load(), experience as u32);
             }
+            self.make_voice_sound(&*dyn_self, self.death_sound(&*dyn_self));
+            world.send_entity_status(&self.entity, EntityStatus::Death, ActorEventID::Death);
             self.entity.pose.store(EntityPose::Dying);
-
-            if should_drop_loot && dyn_self.get_player().is_none() {
-                self.drop_equipment(looting_level);
-            }
-            if perished && let Some(mob) = dyn_self.get_mob() {
-                mob.drop_inventory();
-            }
-
-            // Broadcast death message if it's a player and the gamerule is enabled
-            self.broadcast_death_message(&*dyn_self, damage_type, source, cause);
 
             // Trigger on_mob_death for active status effects
             let active_effects_vec: Vec<_> = {
@@ -3218,51 +3408,122 @@ impl LivingEntity {
         }
     }
 
-    fn broadcast_death_message(
+    /// Asks plugins about the death of a mob, then drops its items. Returns the experience to drop or,
+    /// if the death is cancelled, the health to go on with.
+    fn entity_death(
         &self,
         dyn_self: &dyn EntityBase,
-        damage_type: DamageType,
+        mut death: crate::plugin::api::events::entity::entity_death::Death,
+        dropped: Vec<Arc<dyn EntityBase>>,
+        experience: i32,
         source: Option<&dyn EntityBase>,
         cause: Option<&dyn EntityBase>,
-    ) {
+    ) -> Result<i32, Option<f32>> {
         let world = self.entity.world.load();
-        let show_death_messages = { world.level_info.load().game_rules.show_death_messages };
-        if self.entity.entity_type == &EntityType::PLAYER {
-            let death_message = Self::get_death_message(dyn_self, damage_type, source, cause);
-            let mut final_death_message = death_message;
-            if let Some(player) = dyn_self.get_player() {
-                if let Some(player_arc) = world.get_player_by_uuid(player.gameprofile.id)
-                    && let Some(server) = world.server.upgrade()
-                {
-                    let mut event =
-                        crate::plugin::api::events::entity::entity_death::PlayerDeathEvent::new(
-                            player_arc,
-                            final_death_message.clone(),
-                            0,
-                        );
-                    event = server.plugin_manager.fire_blocking(&server, event);
-                    if event.cancelled {
-                        return;
-                    }
-                    final_death_message = event.death_message;
-                }
-
-                player.handle_killed(&final_death_message);
+        death.drops = dropped
+            .iter()
+            .filter_map(|item| item.get_item_entity())
+            .map(|item| {
+                item.get_item_stack()
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .clone()
+            })
+            .collect();
+        let before = death.drops.clone();
+        let mut event = crate::plugin::api::events::entity::entity_death::EntityDeathEvent::new(
+            self.entity.entity_id,
+            experience,
+            death,
+        );
+        if let Some(server) = world.server.upgrade() {
+            event = server.plugin_manager.fire_blocking(&server, event);
+        }
+        if event.cancelled {
+            return Err(event.death.revive_health);
+        }
+        let unchanged = before.len() == event.death.drops.len()
+            && before
+                .iter()
+                .zip(&event.death.drops)
+                .all(|(a, b)| a.item_count == b.item_count && a.are_items_and_components_equal(b));
+        if unchanged {
+            for item in dropped {
+                world.spawn_entity(item);
             }
-
-            if show_death_messages && let Some(server) = world.server.upgrade() {
-                for player in server.get_all_players() {
-                    player.send_system_message(&final_death_message);
-                }
+        } else {
+            for stack in event.death.drops {
+                self.entity.spawn_at_location(stack);
             }
-        } else if self.entity.custom_name.load().is_some() {
-            let death_message = Self::get_death_message(dyn_self, damage_type, source, cause);
+        }
+        if self.entity.custom_name.load().is_some() {
+            let death_message =
+                Self::get_death_message(dyn_self, event.death.damage_type, source, cause);
             tracing::info!(
                 "Named entity {} died: {}",
                 dyn_self.get_display_name().to_pretty_console(),
                 death_message.to_pretty_console()
             );
         }
+        Ok(event.dropped_exp)
+    }
+
+    /// Like `entity_death`, for a player.
+    fn player_death(
+        &self,
+        dyn_self: &dyn EntityBase,
+        mut death: crate::plugin::api::events::entity::entity_death::Death,
+        dropped: Vec<Arc<dyn EntityBase>>,
+        experience: i32,
+        source: Option<&dyn EntityBase>,
+        cause: Option<&dyn EntityBase>,
+    ) -> Result<i32, Option<f32>> {
+        let world = self.entity.world.load();
+        let (Some(server), Some(player)) = (
+            world.server.upgrade(),
+            world.get_player_by_id(self.entity.entity_id),
+        ) else {
+            return Ok(experience);
+        };
+        for item in dropped {
+            world.spawn_entity(item);
+        }
+        let (show_death_messages, keep_inventory) = {
+            let rules = &world.level_info.load().game_rules;
+            (rules.show_death_messages, rules.keep_inventory)
+        };
+        death.drops = player.death_drops();
+        let message = Self::get_death_message(dyn_self, death.damage_type, source, cause);
+        let mut event = crate::plugin::api::events::entity::entity_death::PlayerDeathEvent::new(
+            player.clone(),
+            message,
+            experience,
+            death,
+        );
+        event.keep_inventory = keep_inventory;
+        event.show_death_message = show_death_messages;
+        if keep_inventory {
+            event.new_experience = None;
+        }
+        event = server.plugin_manager.fire_blocking(&server, event);
+        if event.cancelled {
+            return Err(event.death.revive_health);
+        }
+        *player
+            .experience_after_death
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(event.new_experience);
+        player.handle_killed(
+            &event.death_message,
+            event.death.drops,
+            event.keep_inventory,
+        );
+        if event.show_death_message {
+            for other in server.get_all_players() {
+                other.send_system_message(&event.death_message);
+            }
+        }
+        Ok(event.dropped_exp)
     }
 
     fn update_death_stats(&self, dyn_self: &dyn EntityBase, cause: Option<&dyn EntityBase>) {
@@ -3323,13 +3584,10 @@ impl LivingEntity {
                     }
                 }
 
-                if resource_name == "phantom" {
-                    killer_player.trigger_advancement(crate::entity::player::advancement::trigger::AdvancementTrigger::TwoBirdsOneArrow);
-                }
-
                 let held_item = killer_player.inventory().held_item();
                 let is_crossbow = held_item.item.registry_key == "crossbow";
-                if is_crossbow {
+                // `killed_by_arrow` only backs "Who's the Pillager Now?" here, see `dropped_conditions_met`.
+                if is_crossbow && resource_name == "pillager" {
                     killer_player.trigger_advancement(
                         crate::entity::player::advancement::trigger::AdvancementTrigger::Arbalistic,
                     );
@@ -3365,9 +3623,8 @@ impl LivingEntity {
                 .map(|mob| mob.death_loot_table_seed.load(Relaxed))
                 .filter(|seed| *seed != 0)
                 .unwrap_or_else(rand::random);
-            let pos = self.entity.block_pos.load();
             for stack in crate::world::loot::generate_loot_from_handle(&loot_table, seed, params) {
-                world.drop_stack(&pos, stack);
+                self.entity.spawn_at_location(stack);
             }
         }
     }
@@ -3410,14 +3667,14 @@ impl LivingEntity {
             };
 
             if expired_before_tick {
-                self.remove_effect(effect_type);
+                crate::entity::effect::because("EXPIRATION", || self.remove_effect(effect_type));
                 continue;
             }
 
             if let Some(mob_effect) = mob_effect
                 && !mob_effect.apply_effect_tick(self, amplifier)
             {
-                self.remove_effect(effect_type);
+                crate::entity::effect::because("EXPIRATION", || self.remove_effect(effect_type));
                 continue;
             }
 
@@ -3464,7 +3721,7 @@ impl LivingEntity {
                 effects_changed = true;
             }
             if expired {
-                self.remove_effect(effect_type);
+                crate::entity::effect::because("EXPIRATION", || self.remove_effect(effect_type));
             }
         }
 
@@ -3485,26 +3742,24 @@ impl LivingEntity {
             return false;
         }
 
-        for hand in Hand::all() {
+        let held = Hand::all().into_iter().find_map(|hand| {
             let stack = self.get_stack_in_hand(caller, hand);
-            let Some(death_protection) = stack.get_data_component::<DeathProtectionImpl>().cloned()
-            else {
-                continue;
-            };
-
-            let mut resurrect_event =
-                crate::plugin::api::events::entity::entity_resurrect::EntityResurrectEvent::new(
-                    self.entity.entity_id,
-                );
-            if let Some(server) = self.entity.world.load().server.upgrade() {
-                resurrect_event = server
-                    .plugin_manager
-                    .fire_blocking(&server, resurrect_event);
-            }
-            if resurrect_event.cancelled {
-                return false;
-            }
-
+            let protection = stack.get_data_component::<DeathProtectionImpl>().cloned()?;
+            Some((hand, stack, protection))
+        });
+        let mut event =
+            crate::plugin::api::events::entity::entity_resurrect::EntityResurrectEvent::new(
+                self.entity.entity_id,
+            );
+        event.hand = held.as_ref().map(|held| held.0);
+        event.cancelled = held.is_none();
+        if let Some(server) = self.entity.world.load().server.upgrade() {
+            event = server.plugin_manager.fire_blocking(&server, event);
+        }
+        if event.cancelled {
+            return false;
+        }
+        let death_protection = if let Some((hand, stack, death_protection)) = held {
             let protection_item = stack.clone();
             let mut updated_stack = stack;
             updated_stack.decrement(1);
@@ -3546,17 +3801,30 @@ impl LivingEntity {
                 self.send_equipment_changes(&[(slot, updated_stack)]);
                 self.set_health(1.0);
             }
+            death_protection
+        } else {
+            // A plugin saves it without a totem.
+            if let Some(player) = caller.get_player() {
+                player.set_health(1.0);
+            } else {
+                self.set_health(1.0);
+            }
+            let totem = ItemStack::new(1, &pumpkin_data::item::Item::TOTEM_OF_UNDYING);
+            let Some(protection) = totem.get_data_component::<DeathProtectionImpl>() else {
+                return true;
+            };
+            protection.clone()
+        };
 
-            self.apply_consume_effects_slice(caller, &death_protection.death_effects);
-            self.entity.world.load().send_entity_status(
-                &self.entity,
-                EntityStatus::ProtectedFromDeath,
-                ActorEventID::InstantDeath,
-            );
-            return true;
-        }
-
-        false
+        crate::entity::effect::because("TOTEM", || {
+            self.apply_consume_effects_slice(caller, &death_protection.death_effects)
+        });
+        self.entity.world.load().send_entity_status(
+            &self.entity,
+            EntityStatus::ProtectedFromDeath,
+            ActorEventID::InstantDeath,
+        );
+        true
     }
 
     /// Vanilla `LivingEntity.applyItemBlocking`: resolves data-driven `minecraft:blocks_attacks`
@@ -3615,6 +3883,9 @@ impl LivingEntity {
             }
         });
 
+        if PREVIEW.get() && amount <= 0.0 {
+            return None;
+        }
         let on_blocked = || {
             if let Some(ref block_sound) = blocks_attacks.block_sound {
                 world.play_sound_event(block_sound, SoundCategory::Players, &player_pos);
@@ -3642,6 +3913,9 @@ impl LivingEntity {
             return None;
         }
 
+        if PREVIEW.get() {
+            return Some(damage_blocked);
+        }
         on_blocked();
 
         if let Some(player) = caller.get_player()
@@ -3739,6 +4013,11 @@ impl LivingEntity {
                         0.0
                     };
                 let cooldown_ticks = blocks_attacks.disable_blocking_for_ticks(disable_seconds);
+                let cooldown_ticks = crate::plugin::api::events::small::shield_cooldown(
+                    caller,
+                    Some(direct_attacker.get_entity().entity_id),
+                    cooldown_ticks,
+                );
                 if cooldown_ticks > 0 {
                     if let Some(player) = caller.get_player()
                         && let Some(blocking_key) = blocking_item_key
@@ -3761,7 +4040,7 @@ impl LivingEntity {
     }
 
     pub fn do_hurt_equipment(&self, damage_type: DamageType, damage: f32, slots: &[EquipmentSlot]) {
-        if damage <= 0.0 {
+        if damage <= 0.0 || PREVIEW.get() {
             return;
         }
         let durability_damage = (damage / 4.0).max(1.0) as i32;
@@ -4306,7 +4585,7 @@ impl LivingEntity {
             let old_damage = damage;
             damage = (v / 25.0).max(0.0);
             let damage_resisted = old_damage - damage;
-            if damage_resisted > 0.0 {
+            if damage_resisted > 0.0 && !PREVIEW.get() {
                 if let Some(victim_player) = caller.get_player() {
                     victim_player.increment_stat(
                         StatisticCategory::Custom,
@@ -4362,6 +4641,114 @@ impl LivingEntity {
         damage
     }
 
+    /// What stands between a hit and its victim, for `EntityDamageEvent::modifiers`. Changes nothing.
+    fn damage_modifiers(
+        &self,
+        caller: &dyn EntityBase,
+        amount: f32,
+        damage_type: DamageType,
+        position: Option<Vector3<f64>>,
+        source: Option<&dyn EntityBase>,
+        cause: Option<&dyn EntityBase>,
+    ) -> Vec<f32> {
+        let outer = PREVIEW.replace(true);
+        let mut now = amount;
+        let freezing = if damage_type == DamageType::FREEZE
+            && self
+                .entity
+                .entity_type
+                .has_tag(&tag::EntityType::MINECRAFT_FREEZE_HURTS_EXTRA_TYPES)
+        {
+            now * 4.0
+        } else {
+            0.0
+        };
+        now += freezing;
+        let blocked = self
+            .apply_item_blocking(
+                caller,
+                &self.entity.world.load(),
+                &damage_type,
+                now,
+                position,
+                source,
+            )
+            .map_or(0.0, |blocked| blocked.min(now));
+        now -= blocked;
+        let helmet = if damage_type.has_tag(&tag::DamageType::MINECRAFT_DAMAGES_HELMET)
+            && !self
+                .entity_equipment
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .get(&EquipmentSlot::HEAD)
+                .is_empty()
+        {
+            -now * 0.25
+        } else {
+            0.0
+        };
+        now += helmet;
+        let cooldown = if self.hurt_cooldown.load(Relaxed) > 10
+            && !damage_type.has_tag(&tag::DamageType::MINECRAFT_BYPASSES_COOLDOWN)
+        {
+            -now.min(self.last_damage_taken.load())
+        } else {
+            0.0
+        };
+        now += cooldown;
+        let armor =
+            self.get_damage_after_armor_absorb(caller, now, &damage_type, cause.or(source)) - now;
+        now += armor;
+        let resistance = if damage_type.has_tag(&tag::DamageType::MINECRAFT_BYPASSES_EFFECTS)
+            || damage_type.has_tag(&tag::DamageType::MINECRAFT_BYPASSES_RESISTANCE)
+        {
+            0.0
+        } else {
+            self.get_effect(&StatusEffect::RESISTANCE)
+                .map_or(0.0, |effect| {
+                    -now * (((f32::from(effect.amplifier) + 1.0) * 5.0) / 25.0).min(1.0)
+                })
+        };
+        let magic = self.get_damage_after_magic_absorb(now, &damage_type, caller, cause.or(source))
+            - now
+            - resistance;
+        now += resistance + magic;
+        let absorption = -now.min(self.absorption.load()).max(0.0);
+        PREVIEW.set(outer);
+        vec![
+            cooldown, freezing, helmet, -blocked, armor, resistance, magic, absorption,
+        ]
+    }
+
+    /// The block that does this kind of damage.
+    fn hurting_block(&self, damage_type: DamageType) -> Option<BlockPos> {
+        use pumpkin_data::BlockId;
+        let kinds: &[BlockId] = match damage_type {
+            DamageType::CACTUS => &[BlockId::CACTUS],
+            DamageType::SWEET_BERRY_BUSH => &[BlockId::SWEET_BERRY_BUSH],
+            DamageType::CAMPFIRE => &[BlockId::CAMPFIRE, BlockId::SOUL_CAMPFIRE],
+            DamageType::HOT_FLOOR => &[BlockId::MAGMA_BLOCK],
+            DamageType::STALAGMITE => &[BlockId::POINTED_DRIPSTONE],
+            DamageType::IN_FIRE => &[BlockId::FIRE, BlockId::SOUL_FIRE],
+            DamageType::LAVA => &[BlockId::LAVA],
+            _ => return None,
+        };
+        let world = self.entity.world.load();
+        let body = self.entity.bounding_box.load();
+        let range = |min: f64, max: f64| (min - 0.1).floor() as i32..=(max + 0.1).floor() as i32;
+        for y in range(body.min.y, body.max.y) {
+            for x in range(body.min.x, body.max.x) {
+                for z in range(body.min.z, body.max.z) {
+                    let pos = BlockPos::new(x, y, z);
+                    if kinds.contains(&world.get_block(&pos).id) {
+                        return Some(pos);
+                    }
+                }
+            }
+        }
+        None
+    }
+
     #[allow(clippy::too_many_lines)]
     pub fn damage_with_context(
         &self,
@@ -4386,6 +4773,44 @@ impl LivingEntity {
         // Like vanilla, negative damage is still a hit, just of zero.
         amount = amount.max(0.0);
 
+        let world = self.entity.world.load();
+        let is_fire_damage = damage_type.has_tag(&tag::DamageType::MINECRAFT_IS_FIRE);
+
+        // Fire damage can be prevented by either game rules or fire resistance
+        if is_fire_damage {
+            // Check game rule for fire damage (only for players)
+            if self.entity.entity_type == &EntityType::PLAYER
+                && !world.level_info.load().game_rules.fire_damage
+            {
+                return false;
+            }
+
+            // Check for fire resistance effect
+            if self.has_effect(&StatusEffect::FIRE_RESISTANCE)
+                && !damage_type.has_tag(&tag::DamageType::MINECRAFT_BYPASSES_EFFECTS)
+            {
+                return false;
+            }
+        }
+
+        // Paper: a hit the cooldown swallows is no event.
+        if self.hurt_cooldown.load(Relaxed) > 10
+            && !damage_type.has_tag(&tag::DamageType::MINECRAFT_BYPASSES_COOLDOWN)
+            && amount <= self.last_damage_taken.load()
+        {
+            return false;
+        }
+        let modifiers = self.damage_modifiers(caller, amount, damage_type, position, source, cause);
+        let hurting_block = position
+            .map(|p| {
+                BlockPos(Vector3::new(
+                    p.x.floor() as i32,
+                    p.y.floor() as i32,
+                    p.z.floor() as i32,
+                ))
+            })
+            .or_else(|| self.hurting_block(damage_type));
+        let hit = combat::take_hit();
         let event_world = self.entity.world.load_full();
         let mut damage_event =
             crate::plugin::api::events::entity::entity_damage::EntityDamageEvent::new(
@@ -4394,6 +4819,8 @@ impl LivingEntity {
                 damage_type,
                 amount,
             );
+        damage_event.more_specific_follows = source.or(cause).is_some() || hurting_block.is_some();
+        damage_event.modifiers.clone_from(&modifiers);
         if let Some(server) = event_world.server.upgrade() {
             damage_event = server.plugin_manager.fire_blocking(&server, damage_event);
         }
@@ -4413,9 +4840,13 @@ impl LivingEntity {
                     world: event_world.clone(),
                     entity_id: self.entity.entity_id,
                     damager_id: damager.get_entity().entity_id,
+                    modifiers,
+                    causing_id: cause.map(|cause| cause.get_entity().entity_id),
+                    sweep: hit == combat::Hit::Sweep,
+                    critical: hit == combat::Hit::Critical,
                     shooter_uuid,
                     damage: amount,
-                    cause: format!("{damage_type:?}"),
+                    cause: crate::plugin::api::events::entity::damage_type_name(damage_type).to_string(),
                     cancelled: false,
                 };
             if let Some(server) = event_world.server.upgrade() {
@@ -4427,30 +4858,15 @@ impl LivingEntity {
                 return false;
             }
             amount = by_entity_event.damage;
-        } else if position.is_some()
-            || matches!(
-                damage_type,
-                DamageType::CACTUS
-                    | DamageType::SWEET_BERRY_BUSH
-                    | DamageType::CAMPFIRE
-                    | DamageType::HOT_FLOOR
-                    | DamageType::STALAGMITE
-            )
-        {
-            let damager_pos = position.map(|p| {
-                BlockPos(Vector3::new(
-                    p.x.floor() as i32,
-                    p.y.floor() as i32,
-                    p.z.floor() as i32,
-                ))
-            });
+        } else if let Some(damager_pos) = hurting_block {
             let mut by_block_event =
                 crate::plugin::api::events::entity::entity_damage_by_block::EntityDamageByBlockEvent {
                     world: event_world.clone(),
                     entity_id: self.entity.entity_id,
-                    damager_pos,
+                    damager_pos: Some(damager_pos),
+                    modifiers,
                     damage: amount,
-                    cause: format!("{damage_type:?}"),
+                    cause: crate::plugin::api::events::entity::damage_type_name(damage_type).to_string(),
                     cancelled: false,
                 };
             if let Some(server) = event_world.server.upgrade() {
@@ -4460,26 +4876,6 @@ impl LivingEntity {
                 return false;
             }
             amount = by_block_event.damage;
-        }
-
-        let world = self.entity.world.load();
-        let is_fire_damage = damage_type.has_tag(&tag::DamageType::MINECRAFT_IS_FIRE);
-
-        // Fire damage can be prevented by either game rules or fire resistance
-        if is_fire_damage {
-            // Check game rule for fire damage (only for players)
-            if self.entity.entity_type == &EntityType::PLAYER
-                && !world.level_info.load().game_rules.fire_damage
-            {
-                return false;
-            }
-
-            // Check for fire resistance effect
-            if self.has_effect(&StatusEffect::FIRE_RESISTANCE)
-                && !damage_type.has_tag(&tag::DamageType::MINECRAFT_BYPASSES_EFFECTS)
-            {
-                return false;
-            }
         }
 
         // Vanilla parity: entities in FREEZE_HURTS_EXTRA_TYPES take 5x freezing damage.
@@ -4648,14 +5044,6 @@ impl LivingEntity {
             } else {
                 self.set_health(0.0);
             }
-            let death_event =
-                crate::plugin::api::events::entity::entity_death::EntityDeathEvent::new(
-                    self.entity.entity_id,
-                    0,
-                );
-            if let Some(server) = world.server.upgrade() {
-                server.plugin_manager.fire_blocking(&server, death_event);
-            }
             if took_full_damage {
                 self.play_secondary_hurt_sound(caller, damage_type);
             }
@@ -4673,6 +5061,48 @@ impl LivingEntity {
                         .map(|s| s.get_entity().entity_type.resource_name.to_string()),
                 },
             );
+        }
+
+        // Vanilla `EnchantmentHelper.doPostAttackEffects`, victim side: thorns is the only vanilla
+        // enchantment with a victim post_attack effect. Vanilla runs it after melee and arrow/trident hits.
+        // shortcut: hand-copied from thorns.json (15% per level, 1..5 thorns damage, 2 durability), swap for
+        // the generated post_attack effects if a datapack ever changes thorns.
+        if [
+            DamageType::PLAYER_ATTACK,
+            DamageType::MOB_ATTACK,
+            DamageType::MOB_ATTACK_NO_AGGRO,
+            DamageType::ARROW,
+            DamageType::TRIDENT,
+        ]
+        .contains(&damage_type)
+            && let Some(attacker) = cause.or(source)
+            && let Some(attacker_living) = attacker.get_living_entity()
+            && attacker.get_entity().entity_id != self.entity.entity_id
+        {
+            for (slot, stack) in self.snapshot_equipped_stacks() {
+                let mut level = 0;
+                crate::enchantment::EnchantmentHelper::run_iteration_on_item(&stack, |e, l| {
+                    if *e == Enchantment::THORNS {
+                        level = l;
+                    }
+                });
+                if level <= 0 || rand::random::<f32>() >= 0.15 * level as f32 {
+                    continue;
+                }
+                let thorns_damage = 1.0 + rand::random::<f32>() * 4.0;
+                attacker_living.damage_with_context(
+                    attacker,
+                    thorns_damage,
+                    DamageType::THORNS,
+                    None,
+                    Some(caller),
+                    Some(caller),
+                );
+                // shortcut: only players' armor loses the 2 durability; mob armor keeps it.
+                if let Some(player) = caller.get_player() {
+                    player.damage_item_in_slot(&slot, 2);
+                }
+            }
         }
 
         true
@@ -4731,7 +5161,7 @@ impl LivingEntity {
         if dmg_to_health > 0.0 {
             if let Some(player) = caller.get_player() {
                 if damage_type.exhaustion > 0.0 {
-                    player.add_exhaustion(damage_type.exhaustion);
+                    player.add_exhaustion(damage_type.exhaustion, "DAMAGED");
                 }
                 player.increment_stat(
                     StatisticCategory::Custom,
@@ -5068,11 +5498,34 @@ impl EntityBase for LivingEntity {
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .clone();
+            let used = item_in_use.clone();
+            let item_in_use = match (item_in_use, caller.get_player()) {
+                (Some(item), Some(player))
+                    if item.get_data_component::<ConsumableImpl>().is_some() =>
+                {
+                    let consumed = self.consume_allowed(player, item);
+                    if consumed.is_none() {
+                        self.clear_active_hand();
+                    }
+                    consumed
+                }
+                (item, _) => item,
+            };
             if let Some(item) = item_in_use.as_ref() {
+                let player = caller.get_player();
+                if let Some(player) = player
+                    && !item.is_empty()
+                    && self.is_using_item()
+                {
+                    player.try_send_client_packet(&CEntityStatus::new(
+                        self.entity.entity_id,
+                        EntityStatus::UseItemComplete as i8,
+                    ));
+                }
                 // Consume item
                 self.consume_food_and_effects(caller, item);
 
-                if let Some(player) = caller.get_player() {
+                if let Some(player) = player {
                     player.trigger_advancement(
                         crate::entity::player::advancement::trigger::AdvancementTrigger::ConsumeItem {
                             item_id: format!("minecraft:{}", item.item.registry_key),
@@ -5086,9 +5539,8 @@ impl EntityBase for LivingEntity {
                             stack,
                             player.gamemode.load() == GameMode::Creative,
                             |mut extra| {
-                                if !player.inventory.insert_stack_anywhere(&mut extra)
-                                    && !extra.is_empty()
-                                {
+                                player.inventory.insert_stack_anywhere(&mut extra);
+                                if !extra.is_empty() {
                                     player.drop_item(extra);
                                 }
                             },
@@ -5102,19 +5554,25 @@ impl EntityBase for LivingEntity {
                     let mut handled = false;
 
                     // Check main hand (hotbar selected)
+                    let used = used.as_ref().unwrap_or(item);
                     let held = player.inventory.held_item();
-                    if held.are_items_and_components_equal(item) {
-                        player.inventory.set_held_item(finish_using(held));
+                    if held.are_items_and_components_equal(used) {
+                        let stack = finish_using(held);
+                        player.inventory.set_held_item(stack.clone());
+                        // Upstream #5021: the client only predicts the use, so send the result.
+                        player.sync_hand_slot(player.inventory.get_selected_slot() as usize, stack);
                         handled = true;
                     }
 
                     if !handled {
                         // Check off-hand
                         let off_hand = player.inventory.off_hand_item();
-                        if off_hand.are_items_and_components_equal(item) {
+                        if off_hand.are_items_and_components_equal(used) {
+                            let stack = finish_using(off_hand);
                             player
                                 .inventory
-                                .set_stack_in_hand(Hand::Left, finish_using(off_hand));
+                                .set_stack_in_hand(Hand::Left, stack.clone());
+                            player.sync_hand_slot(PlayerInventory::OFF_HAND_SLOT, stack);
                             handled = true;
                         }
                     }
@@ -5127,9 +5585,15 @@ impl EntityBase for LivingEntity {
                             .unwrap_or_else(std::sync::PoisonError::into_inner);
                         let hand_to_modify = active_hand.unwrap_or(Hand::Right);
                         let item_stack = self.get_stack_in_hand(caller, hand_to_modify);
+                        let stack = finish_using(item_stack);
                         player
                             .inventory
-                            .set_stack_in_hand(hand_to_modify, finish_using(item_stack));
+                            .set_stack_in_hand(hand_to_modify, stack.clone());
+                        let slot_index = match hand_to_modify {
+                            Hand::Right => player.inventory.get_selected_slot() as usize,
+                            Hand::Left => PlayerInventory::OFF_HAND_SLOT,
+                        };
+                        player.sync_hand_slot(slot_index, stack);
                     }
 
                     if let Some(cooldown) = item.get_use_cooldown() {
@@ -5248,21 +5712,25 @@ impl LivingEntity {
         if caller.get_player().is_none() && item.get_data_component::<ConsumableImpl>().is_some() {
             self.play_consume_sound(caller, item);
         }
-        self.apply_consumable_effects(caller, item);
+        crate::entity::effect::because("FOOD", || {
+            self.apply_consumable_effects(caller, item);
+        });
 
         if item
             .get_data_component::<pumpkin_data::data_component_impl::PotionContentsImpl>()
             .is_some()
         {
             let effects = crate::item::potion::PotionContents::read_potion_effects(item);
-            crate::item::potion::PotionContents::apply_effects_to(
-                self,
-                effects,
-                1.0,
-                crate::item::potion::PotionApplicationSource::Normal,
-                None,
-                None,
-            );
+            crate::entity::effect::because("POTION_DRINK", || {
+                crate::item::potion::PotionContents::apply_effects_to(
+                    self,
+                    effects,
+                    1.0,
+                    crate::item::potion::PotionApplicationSource::Normal,
+                    None,
+                    None,
+                )
+            });
         }
 
         if let Some(ominous) = item
@@ -5370,7 +5838,7 @@ impl LivingEntity {
             }
             player
                 .hunger_manager
-                .eat(player, food.nutrition as u8, food.saturation);
+                .eat(player, food.nutrition as u8, food.saturation, Some(item));
             world.play_sound_fine(
                 Sound::EntityPlayerBurp,
                 SoundCategory::Players,
@@ -5422,7 +5890,11 @@ impl LivingEntity {
                     }
                 }
                 ConsumeEffect::ClearAllEffects => {
-                    self.reset_effects_and_attributes();
+                    let cause = match crate::entity::effect::why().cause {
+                        "FOOD" => "MILK",
+                        other => other,
+                    };
+                    crate::entity::effect::because(cause, || self.reset_effects_and_attributes());
                 }
                 ConsumeEffect::RemoveEffects(idset) => {
                     if let pumpkin_data::data_component_impl::IDSet::IDs(ids) = idset {
@@ -5543,7 +6015,7 @@ impl LivingEntity {
             return false;
         }
 
-        let new_pos = Vector3::new(x, y, z);
+        let mut new_pos = Vector3::new(x, y, z);
         if let Some(server) = world.server.upgrade() {
             let mut event =
                 crate::plugin::api::events::entity::entity_teleport::EntityTeleportEvent::new(
@@ -5555,6 +6027,7 @@ impl LivingEntity {
             if event.cancelled {
                 return false;
             }
+            new_pos = event.to_position;
         }
         entity.teleport(new_pos, None, None, &world);
         if show_particles {
@@ -5691,6 +6164,100 @@ pub(crate) fn attributes_by_id(id: u8) -> Option<&'static Attributes> {
 fn push_unique_attribute(touched: &mut Vec<Attributes>, attr: &Attributes) {
     if !touched.iter().any(|existing| existing.id == attr.id) {
         touched.push(attr.clone());
+    }
+}
+
+/// The `minecraft:attributes` effect of a vanilla enchantment at `level`.
+/// shortcut: hand-copied from data/minecraft/enchantment (our generated data has no attribute
+/// effects); drop it for `enchantment.effects.attributes` once codegen emits them. Efficiency is
+/// left out on purpose: `Player::sync_mining_efficiency` already applies it.
+fn enchantment_attribute_effect(
+    enchantment: &Enchantment,
+    level: i32,
+) -> Option<(&'static Attributes, &'static str, f64, ModifierOperation)> {
+    let l = f64::from(level);
+    let e = enchantment;
+    Some(if *e == Enchantment::RESPIRATION {
+        (
+            &Attributes::OXYGEN_BONUS,
+            "minecraft:enchantment.respiration",
+            l,
+            ModifierOperation::Add,
+        )
+    } else if *e == Enchantment::DEPTH_STRIDER {
+        (
+            &Attributes::WATER_MOVEMENT_EFFICIENCY,
+            "minecraft:enchantment.depth_strider",
+            f64::from(0.333_333_34_f32 * level as f32),
+            ModifierOperation::Add,
+        )
+    } else if *e == Enchantment::AQUA_AFFINITY {
+        (
+            &Attributes::SUBMERGED_MINING_SPEED,
+            "minecraft:enchantment.aqua_affinity",
+            4.0 * l,
+            ModifierOperation::MultiplyTotal,
+        )
+    } else if *e == Enchantment::SWIFT_SNEAK {
+        (
+            &Attributes::SNEAKING_SPEED,
+            "minecraft:enchantment.swift_sneak",
+            f64::from(0.15_f32 * level as f32),
+            ModifierOperation::Add,
+        )
+    } else if *e == Enchantment::BLAST_PROTECTION {
+        (
+            &Attributes::EXPLOSION_KNOCKBACK_RESISTANCE,
+            "minecraft:enchantment.blast_protection",
+            f64::from(0.15_f32 * level as f32),
+            ModifierOperation::Add,
+        )
+    } else if *e == Enchantment::FIRE_PROTECTION {
+        (
+            &Attributes::BURNING_TIME,
+            "minecraft:enchantment.fire_protection",
+            f64::from(-0.15_f32 * level as f32),
+            ModifierOperation::MultiplyBase,
+        )
+    } else if *e == Enchantment::SWEEPING_EDGE {
+        (
+            &Attributes::SWEEPING_DAMAGE_RATIO,
+            "minecraft:enchantment.sweeping_edge",
+            l / (l + 1.0),
+            ModifierOperation::Add,
+        )
+    } else {
+        return None;
+    })
+}
+
+/// Vanilla `EquipmentSlot#getSerializedName`, the suffix of enchantment modifier ids.
+fn equipment_slot_serialized_name(slot: &EquipmentSlot) -> &str {
+    match slot {
+        EquipmentSlot::MainHand(data)
+        | EquipmentSlot::OffHand(data)
+        | EquipmentSlot::Feet(data)
+        | EquipmentSlot::Legs(data)
+        | EquipmentSlot::Chest(data)
+        | EquipmentSlot::Head(data)
+        | EquipmentSlot::Body(data)
+        | EquipmentSlot::Saddle(data) => data.name.as_ref(),
+    }
+}
+
+#[cfg(test)]
+mod enchantment_attribute_tests {
+    use super::*;
+
+    #[test]
+    fn vanilla_amounts() {
+        let (a, _, v, _) = enchantment_attribute_effect(&Enchantment::RESPIRATION, 3).unwrap();
+        assert_eq!((a.id, v), (Attributes::OXYGEN_BONUS.id, 3.0));
+        let (_, _, v, _) = enchantment_attribute_effect(&Enchantment::DEPTH_STRIDER, 3).unwrap();
+        assert!((v - 1.0).abs() < 1e-6);
+        let (_, _, v, _) = enchantment_attribute_effect(&Enchantment::SWEEPING_EDGE, 1).unwrap();
+        assert!((v - 0.5).abs() < 1e-9);
+        assert!(enchantment_attribute_effect(&Enchantment::EFFICIENCY, 5).is_none());
     }
 }
 

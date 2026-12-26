@@ -50,6 +50,14 @@ impl ExperienceBottleEntity {
 }
 
 impl EntityBase for ExperienceBottleEntity {
+    fn write_custom_nbt(&self, nbt: &mut pumpkin_nbt::compound::NbtCompound) {
+        super::write_projectile_item(nbt, "Item", &self.item_stack);
+    }
+
+    fn read_custom_nbt(&self, nbt: &pumpkin_nbt::compound::NbtCompound) {
+        super::read_projectile_item(nbt, "Item", &self.item_stack);
+    }
+
     fn get_projectile_owner(&self) -> Option<&ProjectileOwner> {
         Some(&self.thrown.owner)
     }
@@ -85,18 +93,33 @@ impl EntityBase for ExperienceBottleEntity {
         let hit_pos = hit.hit_pos();
         let block_pos = BlockPos::floored(hit_pos.x, hit_pos.y, hit_pos.z);
 
-        world.sync_world_event(
-            WorldEvent::ParticlesSpellPotionSplash,
+        let xp_count = {
+            let mut rng = rand::rng();
+            3 + rng.random_range(0..5) + rng.random_range(0..5)
+        };
+        let mut event = crate::plugin::api::events::entity::exp_bottle::ExpBottleEvent::new(
+            entity.entity_id,
+            xp_count as i32,
             block_pos,
-            WATER_COLOR,
+            true,
         );
+        if let Some(server) = world.server.upgrade() {
+            event = server.plugin_manager.fire_blocking(&server, event);
+        }
+        if event.show_effect {
+            world.sync_world_event(
+                WorldEvent::ParticlesSpellPotionSplash,
+                block_pos,
+                WATER_COLOR,
+            );
+        }
         if !entity.silent.load(Ordering::Relaxed) {
             world.sync_world_event(WorldEvent::SoundSpellPotionSplash, block_pos, 0);
         }
 
-        let mut rng = rand::rng();
-        let xp_count = 3 + rng.random_range(0..5) + rng.random_range(0..5);
-        ExperienceOrbEntity::spawn(&world, hit_pos, xp_count);
+        if !event.cancelled {
+            ExperienceOrbEntity::spawn(&world, hit_pos, event.experience.max(0) as u32);
+        }
     }
 
     fn cast_any(&self) -> &dyn std::any::Any {

@@ -6,7 +6,7 @@ impl JavaClient {
         player.update_last_action_time();
         let slot = held.slot;
         if !(0..=8).contains(&slot) {
-            self.try_kick(&TextComponent::text("Invalid held slot"));
+            self.kick_invalid_packet("Invalid held slot");
             return;
         }
         let slot = slot as u8;
@@ -14,17 +14,8 @@ impl JavaClient {
         let Some(player_arc) = player.world().get_player_by_uuid(player.gameprofile.id) else {
             return;
         };
-        let mut event = PlayerItemHeldEvent::new(player_arc, previous_slot, slot);
-        event = server.plugin_manager.fire_blocking(server, event);
-        if event.cancelled {
+        if !player_arc.change_selected_slot(server, slot) {
             player.try_send_client_packet(&CSetSelectedSlot::new(previous_slot as i8));
-            return;
         }
-
-        let inv = player.inventory();
-        inv.set_selected_slot(slot);
-        let stack = inv.held_item();
-        let equipment = &[(EquipmentSlot::MAIN_HAND, stack)];
-        player.living_entity.send_equipment_changes(equipment);
     }
 }

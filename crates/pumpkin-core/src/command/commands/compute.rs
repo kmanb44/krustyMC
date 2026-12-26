@@ -43,11 +43,12 @@ const ARG_SCALE: &str = "scale";
 
 const MAX_PROVIDER_DEPTH: usize = 64;
 
-const ERROR_DIV_BY_ZERO: LiteralCommandErrorType = LiteralCommandErrorType::new("Division by zero");
+const ERROR_DIV_BY_ZERO: LiteralCommandErrorType =
+    LiteralCommandErrorType::new("pumpkin:commands.compute.division_by_zero");
 const ERROR_POW_ZERO_ZERO: LiteralCommandErrorType =
-    LiteralCommandErrorType::new("0^0 is undefined");
+    LiteralCommandErrorType::new("pumpkin:commands.compute.zero_pow_zero");
 const ERROR_EVALUATION_FAILED: LiteralCommandErrorType =
-    LiteralCommandErrorType::new("Failed to evaluate number provider");
+    LiteralCommandErrorType::new("pumpkin:commands.compute.failed");
 
 #[allow(dead_code)]
 pub const ERROR_BLOCK_INVALID: CommandErrorType<0> = CommandErrorType::new(

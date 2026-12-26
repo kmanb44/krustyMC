@@ -1006,4 +1006,29 @@ mod tests {
             "entered (%.2f)"
         );
     }
+
+    #[test]
+    fn every_language_has_every_pumpkin_text() {
+        let directory = concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets/translations");
+        let read = |path: std::path::PathBuf| -> std::collections::BTreeMap<String, String> {
+            serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
+        };
+        let placeholders = |text: &str| text.matches('%').count();
+        let english = read(std::path::Path::new(directory).join("en_us.json"));
+        for file in std::fs::read_dir(directory).unwrap() {
+            let path = file.unwrap().path();
+            let texts = read(path.clone());
+            for (key, text) in &english {
+                let translated = texts
+                    .get(key)
+                    .unwrap_or_else(|| panic!("{} lacks {key}", path.display()));
+                assert_eq!(
+                    placeholders(translated),
+                    placeholders(text),
+                    "{} {key}",
+                    path.display()
+                );
+            }
+        }
+    }
 }

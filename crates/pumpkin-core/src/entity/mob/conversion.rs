@@ -10,6 +10,8 @@ use pumpkin_nbt::compound::NbtCompound;
 use crate::entity::mob::Mob;
 use crate::entity::r#type::from_type;
 use crate::entity::{Entity, EntityBase};
+use crate::plugin::api::events::entity::creature_spawn::CreatureSpawnReason;
+use crate::plugin::api::events::entity::entity_transform::EntityTransformEvent;
 
 #[derive(Clone, Copy)]
 pub struct ConversionParams {
@@ -48,7 +50,11 @@ pub fn convert_to(
     convert_single(from, to, params);
     after_conversion(to);
     let leash_holder = from_entity.get_leash_holder();
-    world.spawn_entity(converted.clone());
+    let (reason, spawned_by) = why(from_entity.entity_type, entity_type);
+    if !transform_allowed(from_entity, std::slice::from_ref(&converted), reason) {
+        return None;
+    }
+    world.spawn_creature(converted.clone(), spawned_by, None);
     if let Some(holder) = leash_holder {
         converted.get_entity().attach_leash(&holder);
     }
@@ -56,13 +62,66 @@ pub fn convert_to(
     Some(converted)
 }
 
-/// Spawns one split-off child of a dying mob, run while the parent is removed.
+/// Bukkit `TransformReason` name and spawn reason for a mob that turns into another.
+fn why(from: &EntityType, into: &EntityType) -> (&'static str, CreatureSpawnReason) {
+    if into == &EntityType::ZOMBIFIED_PIGLIN || into == &EntityType::ZOGLIN {
+        if from == &EntityType::PIG {
+            ("LIGHTNING", CreatureSpawnReason::Lightning)
+        } else {
+            ("PIGLIN_ZOMBIFIED", CreatureSpawnReason::PiglinZombified)
+        }
+    } else if into == &EntityType::WITCH {
+        ("LIGHTNING", CreatureSpawnReason::Lightning)
+    } else if into == &EntityType::VILLAGER {
+        ("CURED", CreatureSpawnReason::Cured)
+    } else if into == &EntityType::ZOMBIE_VILLAGER {
+        ("INFECTION", CreatureSpawnReason::Default)
+    } else if into == &EntityType::DROWNED || into == &EntityType::ZOMBIE {
+        ("DROWNED", CreatureSpawnReason::Default)
+    } else if into == &EntityType::STRAY {
+        ("FROZEN", CreatureSpawnReason::Default)
+    } else if from == &EntityType::MOOSHROOM {
+        ("SHEARED", CreatureSpawnReason::Default)
+    } else if from == &EntityType::TADPOLE {
+        ("METAMORPHOSIS", CreatureSpawnReason::Metamorphosis)
+    } else {
+        ("UNKNOWN", CreatureSpawnReason::Default)
+    }
+}
+
+/// Asks plugins whether an entity may turn into these.
+fn transform_allowed(from: &Entity, into: &[Arc<dyn EntityBase>], reason: &str) -> bool {
+    let world = from.world.load_full();
+    let Some(server) = world.server.upgrade() else {
+        return true;
+    };
+    let mut ids = into.iter().map(|entity| entity.get_entity().entity_id);
+    let Some(first) = ids.next() else {
+        return true;
+    };
+    let mut event = EntityTransformEvent::new(from.entity_id, first, reason.to_string());
+    event.others = ids.collect();
+    event = world.while_spawning_all(into, || server.plugin_manager.fire_blocking(&server, event));
+    !event.cancelled
+}
+
+/// Spawns what a dying mob splits into, once plugins agree.
+pub fn spawn_split(from: &Entity, children: Vec<Arc<dyn EntityBase>>) {
+    if transform_allowed(from, &children, "SPLIT") {
+        let world = from.world.load_full();
+        for child in children {
+            world.spawn_creature(child, CreatureSpawnReason::SlimeSplit, None);
+        }
+    }
+}
+
+/// Makes one split-off child of a dying mob, run while the parent is removed.
 /// Removal already detached its riders and leash, so only the common data is copied.
 pub fn split_on_death(
     from: &dyn Mob,
     entity_type: &'static EntityType,
     after_conversion: impl FnOnce(&dyn Mob),
-) {
+) -> Option<Arc<dyn EntityBase>> {
     let from_entity = from.get_entity();
     let world = from_entity.world.load_full();
     let converted = from_type(
@@ -71,12 +130,10 @@ pub fn split_on_death(
         &world,
         uuid::Uuid::new_v4(),
     );
-    let Some(to) = converted.get_mob() else {
-        return;
-    };
+    let to = converted.get_mob()?;
     convert_common(from, to, ConversionParams::single(false, false));
     after_conversion(to);
-    world.spawn_entity(converted);
+    Some(converted)
 }
 
 fn convert_single(from: &dyn Mob, to: &dyn Mob, params: ConversionParams) {
@@ -151,7 +208,7 @@ fn convert_common(from: &dyn Mob, to: &dyn Mob, params: ConversionParams) {
         .cloned()
         .collect();
     for effect in effects {
-        to_living.add_effect(effect);
+        crate::entity::effect::because("CONVERSION", || to_living.add_effect(effect));
     }
 
     if from_living.is_baby() {

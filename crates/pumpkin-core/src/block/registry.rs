@@ -546,9 +546,84 @@ pub(crate) fn can_replace_with_other_block(block: &Block, state: &BlockState) ->
     block == &Block::SCULK_VEIN || state.replaceable()
 }
 
+/// The upper half of a door or tall plant, the head of a bed: what placing `state` puts next to it.
+// shortcut: the upper half counts as dry even where it stands in water, only what plugins see of it is wrong then
+fn other_half(pos: BlockPos, state: BlockStateId) -> Option<(BlockPos, BlockStateId)> {
+    let block = Block::from_state_id(state);
+    let values = |state: BlockStateId| -> Option<Vec<(String, String)>> {
+        let props = block.properties(state)?.to_props();
+        Some(
+            props
+                .iter()
+                .map(|p| (p.key().to_str().to_string(), p.value_str().to_string()))
+                .collect(),
+        )
+    };
+    let mut wanted = values(state)?;
+    let bed = block.has_tag(&pumpkin_data::tag::Block::MINECRAFT_BEDS);
+    let (key, from, to) = if bed {
+        ("part", "foot", "head")
+    } else {
+        ("half", "lower", "upper")
+    };
+    let half = wanted
+        .iter_mut()
+        .find(|(name, value)| name == key && value == from)?;
+    half.1 = to.to_string();
+    let other = block
+        .states
+        .iter()
+        .map(|state| state.id)
+        .find(|id| values(*id).as_ref() == Some(&wanted))?;
+    let offset = if bed {
+        match wanted.iter().find(|(name, _)| name == "facing")?.1.as_str() {
+            "north" => BlockDirection::North,
+            "south" => BlockDirection::South,
+            "west" => BlockDirection::West,
+            _ => BlockDirection::East,
+        }
+    } else {
+        BlockDirection::Up
+    };
+    Some((pos.offset(offset.to_offset()), other))
+}
+
+#[cfg(test)]
+mod other_half_tests {
+    use super::*;
+
+    #[test]
+    fn doors_and_beds_have_two_blocks() {
+        let pos = BlockPos::new(1, 2, 3);
+        for block in [&Block::OAK_DOOR, &Block::RED_BED, &Block::SUNFLOWER] {
+            let first = block
+                .states
+                .iter()
+                .find(|state| other_half(pos, state.id).is_some());
+            let (at, other) = other_half(pos, first.unwrap().id).unwrap();
+            assert_ne!(at, pos);
+            assert!(other_half(at, other).is_none());
+        }
+        assert!(other_half(pos, Block::STONE.default_state.id).is_none());
+        assert!(other_half(pos, Block::OAK_STAIRS.default_state.id).is_none());
+    }
+}
+
 impl BlockRegistry {
     pub fn bone_meal(
         &self,
+        block: &Block,
+        world: &Arc<World>,
+        position: &BlockPos,
+        state_id: BlockStateId,
+    ) -> bool {
+        self.bone_meal_by(None, block, world, position, state_id)
+    }
+
+    /// Bone meal used by `player`, or by something else.
+    pub fn bone_meal_by(
+        &self,
+        player: Option<Arc<Player>>,
         block: &Block,
         world: &Arc<World>,
         position: &BlockPos,
@@ -566,21 +641,10 @@ impl BlockRegistry {
         if !behaviour.is_valid_bonemeal_target(args) {
             return false;
         }
-        if behaviour.is_bonemeal_success(args) {
-            if let Some(server) = world.server.upgrade() {
-                let mut event =
-                    crate::plugin::api::events::block::block_fertilize::BlockFertilizeEvent::new(
-                        *position,
-                        world.clone(),
-                        None,
-                        vec![],
-                    );
-                event = server.plugin_manager.fire_blocking(&server, event);
-                if event.cancelled {
-                    return false;
-                }
-            }
-            behaviour.perform_bonemeal(args);
+        if behaviour.is_bonemeal_success(args)
+            && !world.fertilize(position, player, || behaviour.perform_bonemeal(args))
+        {
+            return false;
         }
         true
     }
@@ -645,6 +709,51 @@ impl BlockRegistry {
     ) -> Option<(BlockPos, BlockDirection, BlockIsReplacing)> {
         let clicked_block_pos = BlockPos(location.0);
         let (clicked_block, clicked_block_state) = world.get_block_and_state(&clicked_block_pos);
+
+        // Vanilla ScaffoldingBlockItem.updatePlacementContext: clicking scaffolding with
+        // scaffolding extends the column up, or sideways when clicking its top or sneaking.
+        if placed_block == &Block::SCAFFOLDING && clicked_block == &Block::SCAFFOLDING {
+            use pumpkin_data::HorizontalFacingExt;
+            let entity = player.get_entity();
+            let dir = if entity.is_sneaking() {
+                if use_item_on.inside_block {
+                    face.opposite()
+                } else {
+                    face
+                }
+            } else if face == BlockDirection::Up {
+                entity.get_horizontal_facing().to_block_direction()
+            } else {
+                BlockDirection::Up
+            };
+            let min_y = world.dimension.min_y;
+            let max_y = min_y + world.dimension.height;
+            let mut pos = clicked_block_pos.offset(dir.to_offset());
+            let mut horizontal_steps = 0;
+            while horizontal_steps < 7 {
+                if pos.0.y < min_y || pos.0.y >= max_y {
+                    return None;
+                }
+                let (block, state) = world.get_block_and_state(&pos);
+                if block != &Block::SCAFFOLDING {
+                    if !can_replace_with_other_block(block, state) {
+                        return None;
+                    }
+                    let replacing = if block == &Block::WATER {
+                        use pumpkin_data::block_properties::WaterLikeProperties;
+                        BlockIsReplacing::Water(WaterLikeProperties::from_state_id(state.id).level)
+                    } else {
+                        BlockIsReplacing::None
+                    };
+                    return Some((pos, dir.opposite(), replacing));
+                }
+                pos = pos.offset(dir.to_offset());
+                if dir.is_horizontal() {
+                    horizontal_steps += 1;
+                }
+            }
+            return None;
+        }
 
         let replace_clicked_block = if clicked_block == placed_block {
             self.can_update_at(
@@ -859,9 +968,32 @@ impl BlockRegistry {
             final_block_pos,
             true,
         );
-        event = server.plugin_manager.fire_blocking(server, event);
-        if event.cancelled {
+        event.against_position = clicked_block_pos;
+        event.hand = pumpkin_util::Hand::from_packet_id(use_item_on.hand.0)
+            .unwrap_or(pumpkin_util::Hand::Right);
+        let blocks: Vec<_> = std::iter::once((final_block_pos, new_state))
+            .chain(other_half(final_block_pos, new_state))
+            .map(|(pos, state)| (pos, state, world.get_block_state_id(&pos)))
+            .collect();
+        event.blocks.clone_from(&blocks);
+        let (event, changed) = world
+            .show_blocks(blocks.iter().map(|(pos, state, _)| (*pos, *state)), || {
+                server.plugin_manager.fire_blocking(server, event)
+            });
+        if event.cancelled || !event.can_build {
+            for (pos, _, replaced) in blocks {
+                if changed.contains(&pos) {
+                    world.set_block_state(&pos, replaced, BlockFlags::NOTIFY_ALL);
+                }
+            }
             return Ok(None);
+        }
+        // What a plugin put there instead stays.
+        if changed.contains(&final_block_pos) {
+            return Ok(Some((
+                final_block_pos,
+                world.get_block_state_id(&final_block_pos),
+            )));
         }
 
         let _replaced_id =

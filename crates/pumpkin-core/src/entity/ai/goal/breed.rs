@@ -110,11 +110,43 @@ impl BreedGoal {
             return;
         }
         let experience = mob.get_random().random_range(1..8);
-        let Some(experience) = mob.approve_breeding(
-            mate.get_entity().entity_id,
-            baby.as_ref().map_or(-1, |baby| baby.get_entity().entity_id),
-            experience,
-        ) else {
+        // Turtles, frogs and sniffers: an egg, which has an event of its own.
+        let egg = crate::plugin::api::events::small::Small::FertilizeEgg;
+        let egg = if baby.is_none() && egg.is_wanted() {
+            egg.ask(&world, |event| {
+                let breeder = |parent: Option<Uuid>| {
+                    parent.filter(|uuid| world.get_player_by_uuid(*uuid).is_some())
+                };
+                event.entity = Some(entity.entity_id);
+                event.other = Some(mate.get_entity().entity_id);
+                event.value = experience;
+                event.text = breeder(mob_entity.breeder.load())
+                    .or_else(|| {
+                        breeder(
+                            mate.get_mob()
+                                .and_then(|mate| mate.get_mob_entity().breeder.load()),
+                        )
+                    })
+                    .map(|uuid| uuid.to_string())
+                    .unwrap_or_default();
+            })
+        } else {
+            None
+        };
+        if egg.as_ref().is_some_and(|event| event.cancelled) {
+            mob_entity.reset_love_ticks();
+            mate.reset_love();
+            return;
+        }
+        let experience = egg.map_or(experience, |event| event.value);
+        let babies: Vec<_> = baby.iter().cloned().collect();
+        let Some(experience) = world.while_spawning_all(&babies, || {
+            mob.approve_breeding(
+                mate.get_entity().entity_id,
+                baby.as_ref().map_or(-1, |baby| baby.get_entity().entity_id),
+                experience,
+            )
+        }) else {
             // Cancelled: end love mode with the usual cooldown, a plugin resets it if wanted.
             mob_entity.reset_love_ticks();
             mob.set_breeding_cooldown(6000);
@@ -156,7 +188,11 @@ impl BreedGoal {
         mate.set_breeding_cooldown(6000);
 
         if let Some(baby) = baby {
-            world_full.spawn_entity(baby);
+            world_full.spawn_creature(
+                baby,
+                crate::plugin::api::events::entity::creature_spawn::CreatureSpawnReason::Breeding,
+                None,
+            );
         } else if let Some(animal) = animal {
             on_no_offspring(animal);
         }

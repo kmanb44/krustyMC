@@ -10,7 +10,7 @@ impl JavaClient {
 
         let selected_item_index = packet.selected_item_index.0;
         if selected_item_index < 0 && selected_item_index != -1 {
-            self.try_kick(&TextComponent::text("Invalid selected item index"));
+            self.kick_invalid_packet("Invalid selected item index");
             return;
         }
 

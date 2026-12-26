@@ -491,11 +491,8 @@ impl ToFromWasmEvent
         }
     }
 
-    fn from_wasm_event(data: Self::Wit, _state: &mut PluginHostState) -> Self {
-        Self {
-            loot_table: data.loot_table,
-            cancelled: data.cancelled,
-        }
+    fn from_wasm_event(_event: Self::Wit, _state: &mut PluginHostState) -> Self {
+        panic!("LootGenerateEvent comes from the server")
     }
 
     fn apply_wasm_event(&mut self, data: Self::Wit, state: &mut PluginHostState) {
@@ -517,18 +514,8 @@ impl ToFromWasmEvent
         }
     }
 
-    fn from_wasm_event(data: Self::Wit, _state: &mut PluginHostState) -> Self {
-        Self {
-            block_pos: from_wasm_block_position(data.pos),
-            portal_type: match data.portal_type.as_str() {
-                "Nether" => {
-                    pumpkin_core::plugin::api::events::world::portal_create::PortalType::Nether
-                }
-                "End" => pumpkin_core::plugin::api::events::world::portal_create::PortalType::End,
-                _ => pumpkin_core::plugin::api::events::world::portal_create::PortalType::Custom,
-            },
-            cancelled: data.cancelled,
-        }
+    fn from_wasm_event(_event: Self::Wit, _state: &mut PluginHostState) -> Self {
+        panic!("PortalCreateEvent comes from the server")
     }
 
     fn apply_wasm_event(&mut self, data: Self::Wit, state: &mut PluginHostState) {
@@ -551,35 +538,8 @@ impl ToFromWasmEvent
         }
     }
 
-    fn from_wasm_event(data: Self::Wit, _state: &mut PluginHostState) -> Self {
-        Self {
-            block_pos: from_wasm_block_position(data.pos),
-            species: match data.species.as_str() {
-                "Oak" => pumpkin_core::plugin::api::events::world::structure_grow::TreeType::Oak,
-                "Spruce" => pumpkin_core::plugin::api::events::world::structure_grow::TreeType::Spruce,
-                "Birch" => pumpkin_core::plugin::api::events::world::structure_grow::TreeType::Birch,
-                "Jungle" => pumpkin_core::plugin::api::events::world::structure_grow::TreeType::Jungle,
-                "Acacia" => pumpkin_core::plugin::api::events::world::structure_grow::TreeType::Acacia,
-                "DarkOak" => {
-                    pumpkin_core::plugin::api::events::world::structure_grow::TreeType::DarkOak
-                }
-                "Mangrove" => {
-                    pumpkin_core::plugin::api::events::world::structure_grow::TreeType::Mangrove
-                }
-                "Cherry" => pumpkin_core::plugin::api::events::world::structure_grow::TreeType::Cherry,
-                "Poplar" => pumpkin_core::plugin::api::events::world::structure_grow::TreeType::Poplar,
-                "Azalea" => pumpkin_core::plugin::api::events::world::structure_grow::TreeType::Azalea,
-                "BrownMushroom" => {
-                    pumpkin_core::plugin::api::events::world::structure_grow::TreeType::BrownMushroom
-                }
-                "RedMushroom" => {
-                    pumpkin_core::plugin::api::events::world::structure_grow::TreeType::RedMushroom
-                }
-                _ => pumpkin_core::plugin::api::events::world::structure_grow::TreeType::Custom,
-            },
-            bone_meal: data.bone_meal,
-            cancelled: data.cancelled,
-        }
+    fn from_wasm_event(_event: Self::Wit, _state: &mut PluginHostState) -> Self {
+        panic!("StructureGrowEvent comes from the server")
     }
 
     fn apply_wasm_event(&mut self, data: Self::Wit, state: &mut PluginHostState) {
@@ -598,11 +558,8 @@ impl ToFromWasmEvent for pumpkin_core::plugin::api::events::world::time_skip::Ti
         }
     }
 
-    fn from_wasm_event(data: Self::Wit, _state: &mut PluginHostState) -> Self {
-        Self {
-            skip_amount: data.skip_amount,
-            cancelled: data.cancelled,
-        }
+    fn from_wasm_event(_event: Self::Wit, _state: &mut PluginHostState) -> Self {
+        panic!("TimeSkipEvent comes from the server")
     }
 
     fn apply_wasm_event(&mut self, data: Self::Wit, state: &mut PluginHostState) {
@@ -665,12 +622,8 @@ impl ToFromWasmEvent
         }
     }
 
-    fn from_wasm_event(data: Self::Wit, _state: &mut PluginHostState) -> Self {
-        Self {
-            position: crate::events::from_wasm_position(data.position),
-            is_effect: data.is_effect,
-            cancelled: data.cancelled,
-        }
+    fn from_wasm_event(_event: Self::Wit, _state: &mut PluginHostState) -> Self {
+        panic!("LightningStrikeEvent comes from the server")
     }
 
     fn apply_wasm_event(&mut self, data: Self::Wit, state: &mut PluginHostState) {

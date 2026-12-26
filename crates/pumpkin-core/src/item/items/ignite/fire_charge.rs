@@ -12,10 +12,10 @@ use rand::{RngExt, rng};
 use std::sync::Arc;
 
 use crate::block::registry::BlockActionResult;
+use crate::entity::EntityBase;
 use crate::entity::player::Player;
 use crate::item::items::ignite::ignition::Ignition;
 use crate::item::{ItemBehaviour, ItemMetadata};
-use crate::plugin::api::events::world::portal_create::{PortalCreateEvent, PortalType};
 use crate::server::Server;
 use crate::world::World;
 
@@ -39,24 +39,6 @@ impl ItemBehaviour for FireChargeItem {
         _server: &Server,
     ) -> BlockActionResult {
         let world = player.world();
-        let server_ref = world.server.upgrade();
-        if let Some(server_ref) = server_ref {
-            let player_arc = world.get_player_by_uuid(player.gameprofile.id);
-            let mut event = crate::plugin::api::events::block::block_ignite::BlockIgniteEvent::new(
-                location,
-                &pumpkin_data::Block::FIRE,
-                player_arc,
-            );
-            event = server_ref.plugin_manager.fire_blocking(&server_ref, event);
-            let mut portal_event = PortalCreateEvent::new(location, PortalType::Nether);
-            portal_event = server_ref
-                .plugin_manager
-                .fire_blocking(&server_ref, portal_event);
-            if event.cancelled || portal_event.cancelled {
-                return BlockActionResult::Fail;
-            }
-        }
-
         let ignited = Ignition::ignite_block(
             |world: Arc<World>, pos: BlockPos, new_state_id: BlockStateId| {
                 world.set_block_state(&pos, new_state_id, BlockFlags::NOTIFY_ALL);
@@ -80,6 +62,9 @@ impl ItemBehaviour for FireChargeItem {
             location,
             location.offset(face.to_offset()),
             block,
+            "FIREBALL",
+            Some(player.get_entity()),
+            None,
         );
 
         if ignited {

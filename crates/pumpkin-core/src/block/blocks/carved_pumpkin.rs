@@ -210,7 +210,17 @@ fn spawn_golem_in_world(
         f64::from(spawn_pos.0.y) + 0.05,
         f64::from(spawn_pos.0.z) + 0.5,
     ));
-    if !world.spawn_entity(golem.clone()) {
+    if !world.spawn_creature(
+        golem.clone(),
+        if pattern.entity_type == &EntityType::SNOW_GOLEM {
+            crate::plugin::api::events::entity::creature_spawn::CreatureSpawnReason::BuildSnowman
+        } else if pattern.entity_type == &EntityType::IRON_GOLEM {
+            crate::plugin::api::events::entity::creature_spawn::CreatureSpawnReason::BuildIrongolem
+        } else {
+            crate::plugin::api::events::entity::creature_spawn::CreatureSpawnReason::BuildCoppergolem
+        },
+        None,
+    ) {
         return false;
     }
     for (pos, state_id) in &cells {

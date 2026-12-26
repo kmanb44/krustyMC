@@ -81,7 +81,7 @@ impl PhantomSpawner {
                 phantom.get_entity().set_rotation(0.0, 0.0);
                 group_data =
                     finalize_spawn(&phantom, world, EntitySpawnReason::Natural, group_data);
-                world.spawn_entity(phantom);
+                world.spawn_creature(phantom, crate::plugin::api::events::entity::creature_spawn::CreatureSpawnReason::Natural, None);
             }
         }
     }

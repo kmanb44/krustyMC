@@ -62,6 +62,37 @@ pub enum EnderDragonPhase {
 }
 
 impl EnderDragonPhase {
+    const PLUGIN_NAMES: [(Self, &'static str); 11] = [
+        (Self::Circling, "CIRCLING"),
+        (Self::Strafing, "STRAFING"),
+        (Self::Charging, "CHARGE_PLAYER"),
+        (Self::LandingApproach, "FLY_TO_PORTAL"),
+        (Self::FlyToPortal, "FLY_TO_PORTAL"),
+        (Self::Landing, "LAND_ON_PORTAL"),
+        (Self::SitAttacking, "ROAR_BEFORE_ATTACK"),
+        (Self::SitBreathing, "BREATH_ATTACK"),
+        (Self::TakingOff, "LEAVE_PORTAL"),
+        (Self::Hovering, "HOVER"),
+        (Self::Dying, "DYING"),
+    ];
+
+    /// What Bukkit calls this phase.
+    #[must_use]
+    pub fn plugin_name(self) -> &'static str {
+        Self::PLUGIN_NAMES
+            .iter()
+            .find(|(phase, _)| *phase == self)
+            .map_or("HOVER", |(_, name)| name)
+    }
+
+    #[must_use]
+    pub fn from_plugin_name(name: &str) -> Option<Self> {
+        Self::PLUGIN_NAMES
+            .iter()
+            .find(|(_, known)| *known == name)
+            .map(|(phase, _)| *phase)
+    }
+
     #[must_use]
     pub const fn is_sitting(self) -> bool {
         matches!(

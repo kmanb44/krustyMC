@@ -27,9 +27,7 @@ impl JavaClient {
                 None => {}
             }
         }
-        self.try_kick(&TextComponent::text(
-            "Send Teleport confirm, but we did not teleport",
-        ));
+        self.kick_invalid_packet("Send Teleport confirm, but we did not teleport");
     }
 }
 

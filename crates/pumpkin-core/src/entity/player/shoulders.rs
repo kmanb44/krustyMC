@@ -92,7 +92,7 @@ impl Player {
                 if let Some(tamable) = parrot.get_mob().and_then(|m| m.as_tamable()) {
                     tamable.set_owner(Some(self.gameprofile.id));
                 }
-                if world.spawn_entity(parrot) {
+                if world.spawn_creature(parrot, crate::plugin::api::events::entity::creature_spawn::CreatureSpawnReason::ShoulderEntity, None) {
                     self.sync_shoulder(side, None);
                 } else {
                     // A plugin cancelled the spawn: keep the parrot instead of losing it.

@@ -165,15 +165,17 @@ impl<S: CommandSource> CommandContext<'_, S> {
         // Still, we provide helpful errors instead of panicking.
 
         let arg = self.arguments.get(name).ok_or_else(|| {
-            DISPATCHER_PARSE_EXCEPTION.create_without_context(TextComponent::text(format!(
-                "Could not find argument with name '{name}'"
-            )))
+            DISPATCHER_PARSE_EXCEPTION.create_without_context(TextComponent::pumpkin(
+                "command.argument_missing",
+                [TextComponent::text(name.to_owned())],
+            ))
         })?;
         let dyn_ref = &*arg.result;
         dyn_ref.downcast_ref::<T>().ok_or_else(|| {
-            DISPATCHER_PARSE_EXCEPTION.create_without_context(TextComponent::text(format!(
-                "Could not downcast argument '{name}'"
-            )))
+            DISPATCHER_PARSE_EXCEPTION.create_without_context(TextComponent::pumpkin(
+                "command.argument_wrong_type",
+                [TextComponent::text(name.to_owned())],
+            ))
         })
     }
 }

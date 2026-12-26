@@ -133,6 +133,7 @@ fn villager(world: &Arc<World>, x: i32, z: i32) -> Arc<VillagerEntity> {
 fn tick(world: &World, villager: &VillagerEntity, time: i64) {
     lock(&world.level_time).world_age = time;
     villager.get_mob_entity().tick_brain(villager);
+    villager.run_after_brain();
 }
 
 fn watch_chunk(
@@ -302,9 +303,10 @@ async fn villager_profession_waits_for_status_and_respects_redirected_job_site()
         [(Some((None, Some(site))), VillagerProfession::None); 2]
     );
 
+    // The job is taken once the brain is done, as a plugin may refuse it.
     assert_eq!(
         *lock(&same_tick),
-        [VillagerProfession::None, VillagerProfession::Farmer]
+        [VillagerProfession::None, VillagerProfession::None]
     );
 
     server.shutdown().await;

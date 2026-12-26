@@ -448,14 +448,36 @@ impl ItemStackSerializer<'_> {
         read: &mut impl NetworkReadExt,
         _version: &JavaMinecraftVersion,
     ) -> Result<ItemStackSerializer<'static>, ReadingError> {
+        let (item, count, patch) = Self::read_template_parts(read)?;
+        let count =
+            u8::try_from(count).map_err(|_| ReadingError::Message("Invalid item count!".into()))?;
+        Ok(ItemStackSerializer(Cow::Owned(
+            ItemStack::new_with_component(count, item, patch.finish()),
+        )))
+    }
+
+    /// Consume a template without narrowing its `VarInt` count to an inventory stack count.
+    pub(crate) fn skip_template(read: &mut impl NetworkReadExt) -> Result<(), ReadingError> {
+        Self::read_template_parts(read).map(|_| ())
+    }
+
+    fn read_template_parts(
+        read: &mut impl NetworkReadExt,
+    ) -> Result<(&'static Item, i32, PatchBuilder), ReadingError> {
         let raw_item_id = read.get_var_int()?;
-        let item_count = read.get_var_int()?;
+        let item_count = read.get_var_int()?.0;
 
         let item_id_u16: u16 = raw_item_id
             .0
             .try_into()
             .map_err(|_| ReadingError::Message("Invalid item id!".into()))?;
         let item = Item::from_id(item_id_u16).unwrap_or(&Item::AIR);
+
+        if item_count == 0 || item == &Item::AIR {
+            return Err(ReadingError::Message(
+                "Can't read empty item stack template".into(),
+            ));
+        }
 
         let num_to_add = read.get_var_int()?.0;
         let num_to_remove = read.get_var_int()?.0;
@@ -491,19 +513,7 @@ impl ItemStackSerializer<'_> {
             patch.push(read_component_id(read)?, None);
         }
 
-        let item_count_u8: u8 = item_count
-            .0
-            .try_into()
-            .map_err(|_| ReadingError::Message("Invalid item count!".into()))?;
-
-        let stack = ItemStack::new_with_component(item_count_u8, item, patch.finish());
-        if stack.is_empty() {
-            return Err(ReadingError::Message(
-                "Can't read empty item stack template".into(),
-            ));
-        }
-
-        Ok(ItemStackSerializer(Cow::Owned(stack)))
+        Ok((item, item_count, patch))
     }
 
     pub fn write(&self, write: &mut impl NetworkWriteExt) -> Result<(), WritingError> {
@@ -1344,5 +1354,21 @@ mod tests {
             .unwrap()
             .to_stack();
         assert_eq!(stack.patch.len(), 1);
+    }
+
+    /// A creative-slot packet a vanilla 26.3 client sent for a filled shulker box (slot i16, then the
+    /// item). Pumpkin used to read a length prefix inside nested item templates and fail on it.
+    const SHULKER_CREATIVE_SLOT: &str = "002401900501004db1011b0194034001004d0101050101004d01010340000001920340000001920340000001920340000001920340000001920340000001920340000001920340000001920340000001bd0a40000001bd0a40000001bd0a40000001a90a40000001a90a40000001a90a40000001b80a40000001b80a40000001b80a400000019204400000019204400000019204400000019204400000019204400000019204400000019204400000019204400000019204400000";
+
+    #[test]
+    #[ignore = "bytes captured from a 26.3 client; 26.4 renumbered data components, recapture with a 26.4 client"]
+    fn vanilla_shulker_box_with_contents_decodes() {
+        let bytes: Vec<u8> = (0..SHULKER_CREATIVE_SLOT.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&SHULKER_CREATIVE_SLOT[i..i + 2], 16).unwrap())
+            .collect();
+        let mut slice = &bytes[2..];
+        ItemStackSerializer::read_length_prefixed_optional(&mut slice).unwrap();
+        assert!(slice.is_empty(), "{} trailing bytes", slice.len());
     }
 }

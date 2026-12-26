@@ -59,10 +59,14 @@ impl ItemBehaviour for SnowBallItem {
             .thrown
             .set_velocity_from(pitch, yaw, 0.0, POWER, 1.0);
         snowball.set_item_stack(stack.copy_with_count(1));
-        world.spawn_entity(Arc::new(snowball));
+        let Some(consume) = super::launch(player, &stack, Arc::new(snowball)) else {
+            return;
+        };
 
         let item_id = stack.item.id;
-        stack.decrement_unless_creative(player.gamemode.load(), 1);
+        if consume {
+            stack.decrement_unless_creative(player.gamemode.load(), 1);
+        }
         match hand {
             pumpkin_util::Hand::Right => player.inventory.set_held_item(stack),
             pumpkin_util::Hand::Left => player

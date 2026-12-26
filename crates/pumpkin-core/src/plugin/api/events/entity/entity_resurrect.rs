@@ -6,6 +6,9 @@ use pumpkin_macros::{Event, cancellable};
 pub struct EntityResurrectEvent {
     /// The ID of the resurrected entity.
     pub entity_id: i32,
+
+    /// The hand that holds what saves it. Without one the event starts cancelled.
+    pub hand: Option<pumpkin_util::Hand>,
 }
 
 impl EntityResurrectEvent {
@@ -13,6 +16,7 @@ impl EntityResurrectEvent {
     pub const fn new(entity_id: i32) -> Self {
         Self {
             entity_id,
+            hand: None,
             cancelled: false,
         }
     }

@@ -424,10 +424,11 @@ impl WitherEntity {
             if new_count <= 0 {
                 let pos = entity.pos.load();
                 let eye_y = pos.y + entity.get_eye_height();
-                world.explode_from(
+                world.explode_primed(
                     self,
                     Vector3::new(pos.x, eye_y, pos.z),
                     7.0,
+                    false,
                     ExplosionInteraction::Mob,
                 );
 
@@ -442,7 +443,9 @@ impl WitherEntity {
 
             self.set_invulnerable_ticks(new_count);
             if tick_count % 10 == 0 {
-                self.mob_entity.living_entity.heal_naturally(10.0);
+                self.mob_entity
+                    .living_entity
+                    .heal_naturally(10.0, "WITHER_SPAWN");
             }
         } else {
             let living = &self.mob_entity.living_entity;
@@ -575,7 +578,7 @@ impl WitherEntity {
             }
 
             if tick_count % 20 == 0 {
-                living.heal_naturally(1.0);
+                living.heal_naturally(1.0, "REGEN");
             }
             let max_health = living.get_max_health();
             let health = living.health.load();

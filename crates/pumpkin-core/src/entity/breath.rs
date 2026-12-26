@@ -1,5 +1,6 @@
 use crate::entity::EntityBase;
 use crate::entity::player::Player;
+use pumpkin_data::attributes::Attributes;
 use pumpkin_data::damage::DamageType;
 use pumpkin_data::effect::StatusEffect;
 use pumpkin_protocol::codec::var_int::VarInt;
@@ -63,7 +64,17 @@ impl BreathManager {
         let prev = self.air_supply.load(Ordering::Relaxed);
 
         if in_water {
-            let mut new_air = (prev - AIR_DEPLETION_RATE).max(0);
+            // Vanilla: each tick the air only drops if a roll against the oxygen bonus (Respiration)
+            // fails, the same rule as `Mob::mob_decrease_air_supply`.
+            let oxygen_bonus = player
+                .living_entity
+                .get_attribute_value(&Attributes::OXYGEN_BONUS);
+            let mut new_air =
+                if oxygen_bonus > 0.0 && rand::random::<f64>() >= 1.0 / (oxygen_bonus + 1.0) {
+                    prev
+                } else {
+                    (prev - AIR_DEPLETION_RATE).max(0)
+                };
             if new_air != prev {
                 let server = player.world().server.upgrade();
                 if let Some(server) = server {

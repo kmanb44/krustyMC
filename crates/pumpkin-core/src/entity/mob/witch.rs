@@ -230,7 +230,19 @@ impl WitchEntity {
             }
         }
 
-        let potion_stack = create_potion_stack(&Item::SPLASH_POTION, potion);
+        let mut potion_stack = create_potion_stack(&Item::SPLASH_POTION, potion);
+        if let Some(event) =
+            crate::plugin::api::events::small::Small::WitchThrow.ask(&world, |event| {
+                event.entity = Some(entity.entity_id);
+                event.other = Some(target_entity.entity_id);
+                event.item = potion_stack.clone();
+            })
+        {
+            if event.cancelled {
+                return;
+            }
+            potion_stack = event.item;
+        }
 
         let splash_entity = Entity::new(world.clone(), witch_pos, &EntityType::SPLASH_POTION);
         let splash = SplashPotionEntity::new_shot(splash_entity, entity);
@@ -296,7 +308,20 @@ impl WitchEntity {
     }
 
     fn start_drinking(&self, potion: &'static Potion) {
-        let stack = create_potion_stack(&Item::POTION, potion);
+        let mut stack = create_potion_stack(&Item::POTION, potion);
+        let entity = &self.mob_entity.living_entity.entity;
+        let world = entity.world.load();
+        if let Some(event) =
+            crate::plugin::api::events::small::Small::WitchReady.ask(&world, |event| {
+                event.entity = Some(entity.entity_id);
+                event.item = stack.clone();
+            })
+        {
+            if event.cancelled {
+                return;
+            }
+            stack = event.item;
+        }
         let use_duration = stack
             .get_data_component::<ConsumableImpl>()
             .map_or(0, ConsumableImpl::consume_ticks);
@@ -320,12 +345,26 @@ impl WitchEntity {
     fn finish_drinking(&self) {
         let living = &self.mob_entity.living_entity;
         self.set_drinking_potion(false);
-        let stack = living
+        let mut stack = living
             .entity_equipment
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .get(&EquipmentSlot::MAIN_HAND);
         self.set_main_hand(ItemStack::EMPTY.clone());
+        let entity = &self.mob_entity.living_entity.entity;
+        let world = entity.world.load();
+        if let Some(event) =
+            crate::plugin::api::events::small::Small::WitchConsume.ask(&world, |event| {
+                event.entity = Some(entity.entity_id);
+                event.item = stack.clone();
+            })
+        {
+            stack = if event.cancelled {
+                ItemStack::EMPTY.clone()
+            } else {
+                event.item
+            };
+        }
 
         // Only a drinkable potion takes effect, scaled like vanilla's `forEachEffect`.
         if stack.item == &Item::POTION {
@@ -333,14 +372,16 @@ impl WitchEntity {
                 .get_data_component::<PotionDurationScaleImpl>()
                 .map_or(1.0, |scale| scale.scale);
             let effects = crate::item::potion::PotionContents::read_potion_effects(&stack);
-            crate::item::potion::PotionContents::apply_effects_to(
-                living,
-                effects,
-                scale,
-                crate::item::potion::PotionApplicationSource::Normal,
-                None,
-                None,
-            );
+            crate::entity::effect::because("POTION_DRINK", || {
+                crate::item::potion::PotionContents::apply_effects_to(
+                    living,
+                    effects,
+                    scale,
+                    crate::item::potion::PotionApplicationSource::Normal,
+                    None,
+                    None,
+                )
+            });
         }
 
         let entity = &living.entity;

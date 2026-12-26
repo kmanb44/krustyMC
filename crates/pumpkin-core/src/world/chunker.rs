@@ -145,6 +145,14 @@ pub fn update_position(player: &Arc<Player>) {
             .chunk_sender
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
+        crate::plugin::api::events::small::Small::ChunkUnload.tell_chunks(
+            &player.world(),
+            player,
+            unloading_chunks
+                .iter()
+                .copied()
+                .filter(|pos| sender.is_chunk_sent(pos)),
+        );
         for pos in &unloading_chunks {
             sender.unload_chunk(&player.client, *pos);
         }

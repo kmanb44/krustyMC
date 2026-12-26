@@ -13,6 +13,8 @@ pub struct VehicleEntity {
     pub hurt_time: AtomicI32,
     pub hurt_dir: AtomicI32,
     pub damage: AtomicCell<f32>,
+    /// Where the vehicle was when plugins last heard of it.
+    told_pos: AtomicCell<Option<pumpkin_util::math::vector3::Vector3<f64>>>,
 }
 
 impl VehicleEntity {
@@ -22,6 +24,7 @@ impl VehicleEntity {
             hurt_time: AtomicI32::new(0),
             hurt_dir: AtomicI32::new(1),
             damage: AtomicCell::new(0.0),
+            told_pos: AtomicCell::new(None),
         }
     }
 
@@ -43,60 +46,22 @@ impl VehicleEntity {
         if let Some(server) = self.entity.world.load().server.upgrade() {
             server.plugin_manager.fire_blocking(&server, update_event);
         }
+        self.tell_move();
     }
 
-    pub async fn create(&self) {
-        let create_event =
-            crate::plugin::api::events::vehicle::vehicle_create::VehicleCreateEvent::new(
+    /// Tells plugins how far the vehicle came since the last time.
+    fn tell_move(&self) {
+        let to = self.entity.pos.load();
+        let Some(from) = self.told_pos.swap(Some(to)).filter(|from| *from != to) else {
+            return;
+        };
+        if let Some(server) = self.entity.world.load().server.upgrade() {
+            let event = crate::plugin::vehicle::vehicle_move::VehicleMoveEvent::new(
                 self.entity.entity_id,
+                from,
+                to,
             );
-        if let Some(server) = self.entity.world.load().server.upgrade() {
-            server.plugin_manager.fire(&server, create_event).await;
-        }
-    }
-
-    pub async fn move_vehicle(
-        &self,
-        from: pumpkin_util::math::vector3::Vector3<f64>,
-        to: pumpkin_util::math::vector3::Vector3<f64>,
-    ) {
-        let move_event = crate::plugin::api::events::vehicle::vehicle_move::VehicleMoveEvent::new(
-            self.entity.entity_id,
-            from,
-            to,
-        );
-        if let Some(server) = self.entity.world.load().server.upgrade() {
-            server.plugin_manager.fire(&server, move_event).await;
-        }
-    }
-
-    pub async fn collide_entity(&self, collided_entity_id: i32) {
-        let base_event =
-            crate::plugin::api::events::vehicle::vehicle_collision::VehicleCollisionEvent::new(
-                self.entity.entity_id,
-            );
-        let collide_event = crate::plugin::api::events::vehicle::vehicle_entity_collision::VehicleEntityCollisionEvent::new(
-            self.entity.entity_id,
-            collided_entity_id,
-        );
-        if let Some(server) = self.entity.world.load().server.upgrade() {
-            server.plugin_manager.fire(&server, base_event).await;
-            server.plugin_manager.fire(&server, collide_event).await;
-        }
-    }
-
-    pub async fn collide_block(&self, block_pos: pumpkin_util::math::position::BlockPos) {
-        let base_event =
-            crate::plugin::api::events::vehicle::vehicle_collision::VehicleCollisionEvent::new(
-                self.entity.entity_id,
-            );
-        let collide_event = crate::plugin::api::events::vehicle::vehicle_block_collision::VehicleBlockCollisionEvent::new(
-            self.entity.entity_id,
-            block_pos,
-        );
-        if let Some(server) = self.entity.world.load().server.upgrade() {
-            server.plugin_manager.fire(&server, base_event).await;
-            server.plugin_manager.fire(&server, collide_event).await;
+            let _ = server.plugin_manager.fire_blocking(&server, event);
         }
     }
 
@@ -171,6 +136,13 @@ impl VehicleEntity {
                 ) {
                     world.drop_stack(&pos, stack);
                 }
+            } else if let Some(item) = pumpkin_data::item::Item::from_registry_key(resource_name) {
+                // Thunder Aces: vanilla boats and minecarts have no loot table; they drop their own item
+                // (VehicleEntity.getDropItem). Breaking a boat dropped nothing.
+                world.drop_stack(
+                    &self.entity.block_pos.load(),
+                    pumpkin_data::item_stack::ItemStack::new(1, item),
+                );
             }
         }
     }
@@ -179,9 +151,9 @@ impl VehicleEntity {
         if !self.entity.is_alive() {
             return true;
         }
-        if !self.damage_event_allows(amount, source) {
+        let Some(amount) = self.damage_after_event(amount, source) else {
             return false;
-        }
+        };
         // TODO: vanilla also checks `isInvulnerableToBase` and reads the creative attacker from
         // `source.getEntity()`; boats don't pass the damage type or the cause yet.
         let cause = source;
@@ -199,8 +171,8 @@ impl VehicleEntity {
         true
     }
 
-    /// Fires `VehicleDamageEvent`, `false` when a plugin cancelled the hit.
-    pub fn damage_event_allows(&self, amount: f32, source: Option<&dyn EntityBase>) -> bool {
+    /// Fires `VehicleDamageEvent`: the damage plugins leave, `None` when one cancelled the hit.
+    pub fn damage_after_event(&self, amount: f32, source: Option<&dyn EntityBase>) -> Option<f32> {
         let attacker_id = source.map(|s| s.get_entity().entity_id);
         let mut damage_event =
             crate::plugin::api::events::vehicle::vehicle_damage::VehicleDamageEvent::new(
@@ -211,7 +183,7 @@ impl VehicleEntity {
         if let Some(server) = self.entity.world.load().server.upgrade() {
             damage_event = server.plugin_manager.fire_blocking(&server, damage_event);
         }
-        !damage_event.cancelled
+        (!damage_event.cancelled).then_some(damage_event.damage)
     }
 
     /// Fires `VehicleDestroyEvent`, `false` when a plugin kept the vehicle.

@@ -173,3 +173,28 @@ pub fn default_registry() -> Arc<ItemRegistry> {
 
     Arc::new(manager)
 }
+
+/// Spawns what a player throws, unless plugins object. Returns whether it uses up the item, or
+/// `None` when it stays in hand.
+// shortcut: the throwing sound has already been played by then.
+pub(crate) fn launch(
+    player: &crate::entity::player::Player,
+    item: &pumpkin_data::item_stack::ItemStack,
+    projectile: std::sync::Arc<dyn crate::entity::EntityBase>,
+) -> Option<bool> {
+    let world = player.world();
+    let asked = world.while_spawning(&projectile, || {
+        crate::plugin::api::events::small::Small::LaunchProjectile.ask(&world, |event| {
+            event.entity = Some(player.entity_id());
+            event.other = Some(projectile.get_entity().entity_id);
+            event.item = item.clone();
+            event.flag = true;
+        })
+    });
+    if asked.as_ref().is_some_and(|event| event.cancelled) {
+        player.sync_inventory_to_client();
+        return None;
+    }
+    world.spawn_entity(projectile);
+    Some(asked.is_none_or(|event| event.flag))
+}

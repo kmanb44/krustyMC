@@ -90,12 +90,17 @@ pub fn bucket_mob_pickup(
         return None;
     }
     let world = entity.world.load();
+    let mut bucket = ItemStack::new(1, mob.bucket_item());
+    mob.save_to_bucket_tag(&mut bucket);
     if let Some(server) = world.server.upgrade() {
         let mut event =
             crate::plugin::api::events::player::player_bucket_entity::PlayerBucketEntityEvent {
                 player: player.clone(),
                 entity_id: entity.entity_id,
                 bucket_item: mob.bucket_item().registry_key.to_string(),
+                hand: crate::item::items::bucket::hand_holding(player, &Item::WATER_BUCKET),
+                original: stack.clone(),
+                bucket: bucket.clone(),
                 cancelled: false,
             };
         event = server.plugin_manager.fire_blocking(&server, event);
@@ -113,8 +118,6 @@ pub fn bucket_mob_pickup(
             &entity.pos.load(),
         );
     }
-    let mut bucket = ItemStack::new(1, mob.bucket_item());
-    mob.save_to_bucket_tag(&mut bucket);
     crate::item::items::bucket::give_filled_mob_bucket(stack, player, bucket);
     entity.remove();
     Some(true)

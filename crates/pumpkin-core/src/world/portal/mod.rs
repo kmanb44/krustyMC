@@ -36,6 +36,11 @@ impl From<&PortalSearchResult> for SourcePortalInfo {
     }
 }
 
+std::thread_local! {
+    /// Who lit the fire that is being placed on this thread, for the portal it may turn into.
+    pub(crate) static LAST_IGNITER: std::cell::Cell<Option<i32>> = const { std::cell::Cell::new(None) };
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum PortalType {
     Nether,
@@ -100,6 +105,7 @@ impl PortalType {
                             .await;
 
                         // Generate/regenerate the obsidian platform (5x5 obsidian at Y=48, and 5x5x3 air above it)
+                        let mut platform = Vec::new();
                         for dx in -2..=2 {
                             for dz in -2..=2 {
                                 for dy in -1..3 {
@@ -113,12 +119,24 @@ impl PortalType {
                                         platform_pos.0.y + dy,
                                         platform_pos.0.z + dz,
                                     );
-                                    dest_world.set_block_state(
-                                        &target_pos,
-                                        block.default_state.id,
-                                        BlockFlags::NOTIFY_ALL,
-                                    );
+                                    if dest_world.get_block(&target_pos) != &block {
+                                        platform.push((target_pos, block.default_state.id));
+                                    }
                                 }
+                            }
+                        }
+                        // Without a changed block there is nothing to ask about.
+                        if !platform.is_empty()
+                            && dest_world.may_create_portal(
+                                platform_pos,
+                                crate::plugin::api::events::world::portal_create::PortalType::End,
+                                "END_PLATFORM",
+                                platform.clone(),
+                                Some(caller.get_entity().entity_id),
+                            )
+                        {
+                            for (pos, state) in platform {
+                                dest_world.set_block_state(&pos, state, BlockFlags::NOTIFY_ALL);
                             }
                         }
 
@@ -215,7 +233,15 @@ impl PortalType {
                         approximate_exit_pos,
                         source_portal_axis,
                     ) {
-                        NetherPortal::build_portal_frame(&dest_world, build_pos, axis, is_fallback);
+                        if !NetherPortal::build_portal_frame(
+                            &dest_world,
+                            build_pos,
+                            axis,
+                            is_fallback,
+                            caller.get_entity().entity_id,
+                        ) {
+                            return None;
+                        }
                         exit_portal = Some(PortalSearchResult {
                             lower_corner: build_pos,
                             axis,
@@ -261,6 +287,7 @@ impl PortalType {
     }
 }
 
+#[derive(Clone)]
 pub struct TeleportTransition {
     pub new_world: Arc<World>,
     pub position: Vector3<f64>,

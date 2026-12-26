@@ -365,8 +365,17 @@ impl CommandSource {
     }
 
     /// Sends a message to this source.
+    /// Thunder Aces: command output reaches only the player, so log it for the staff watch.
+    fn log_reply(&self, message: &TextComponent) {
+        if let CommandSender::Player(player) = &self.output {
+            let text: String = message.clone().get_text().chars().take(300).collect();
+            tracing::info!("Command reply to {}: {}", player.gameprofile.name, text);
+        }
+    }
+
     pub fn send_message(&self, message: TextComponent) {
         if !self.silent {
+            self.log_reply(&message);
             self.output.send_message(message);
         }
     }
@@ -406,6 +415,7 @@ impl CommandSource {
                 broadcast_to_ops && self.output.should_broadcast_console_to_ops();
 
             if should_send_to_output {
+                self.log_reply(&message);
                 self.output.send_message(message.clone());
             }
             if should_send_to_ops {
@@ -424,6 +434,7 @@ impl CommandSource {
     /// without reporting command failure directly.
     pub fn send_error(&self, error: TextComponent) {
         if !self.silent && self.output.should_track_output() {
+            self.log_reply(&error);
             self.output.send_message(
                 TextComponent::empty()
                     .add_child(error)
@@ -470,6 +481,29 @@ impl pumpkin_command::source::CommandSource for CommandSource {
 
     fn send_error(&self, error: TextComponent) {
         self.send_error(error);
+    }
+
+    fn asks_about_errors(&self) -> bool {
+        crate::plugin::api::events::small::Small::CommandError.is_wanted()
+    }
+
+    fn ask_about_error(&self, command: &str, message: TextComponent) -> Option<TextComponent> {
+        let kind = crate::plugin::api::events::small::Small::CommandError;
+        let event = self.world.as_ref().and_then(|world| {
+            kind.ask(world, |event| {
+                event.entity = self
+                    .entity
+                    .as_ref()
+                    .map(|entity| entity.get_entity().entity_id);
+                event.name = command.to_string();
+                event.text = serde_json::to_string(&message).unwrap_or_default();
+            })
+        });
+        match event {
+            Some(event) if event.text.is_empty() => None,
+            Some(event) => Some(serde_json::from_str(&event.text).unwrap_or(message)),
+            None => Some(message),
+        }
     }
 
     fn call_result(&self, result: ReturnValue) {

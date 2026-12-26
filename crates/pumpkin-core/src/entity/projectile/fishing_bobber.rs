@@ -7,6 +7,7 @@ use crate::entity::item::ItemEntity;
 use crate::entity::projectile::{
     ProjectileHit, get_hit_result_on_move_vector, hit_target_or_deflect_self,
 };
+use crate::plugin::player::fish::{PlayerFishEvent, PlayerFishState};
 use crate::world::loot::{LootContextParameters, LootTableHandle, generate_loot_from_handle};
 use crate::{
     entity::{Entity, EntityBase, living::LivingEntity, player::Player},
@@ -18,6 +19,7 @@ use pumpkin_data::item_stack::ItemStack;
 use pumpkin_data::sound::{Sound, SoundCategory};
 use pumpkin_data::tag::Taggable;
 use pumpkin_protocol::bedrock::server::ActorEventID;
+use pumpkin_util::Hand;
 use pumpkin_util::math::vector3::Vector3;
 use pumpkin_world::clip::ClipBlock;
 use rand::RngExt;
@@ -47,6 +49,11 @@ impl FishingBobberEntity {
         entity.set_pos(owner_pos);
 
         let wait_ticks = (rand::rng().random_range(100..=600) - time_reduction).max(0);
+        // Vanilla `FishingHook.getAddEntityPacket` sends the owner's id; the client discards a hook
+        // whose owner it can't find, which made the bobber and line invisible.
+        entity
+            .data
+            .store(owner.living_entity.entity.entity_id, Ordering::Relaxed);
 
         Self {
             entity,
@@ -59,7 +66,39 @@ impl FishingBobberEntity {
         }
     }
 
-    pub fn reel_in(&self, player: &Player, rod: &ItemStack) -> i32 {
+    /// Asks plugins about a step of fishing. `None` when one cancels it, else the experience to drop.
+    pub(crate) fn ask(
+        &self,
+        player: &Player,
+        state: PlayerFishState,
+        caught: Option<&Entity>,
+        hand: Hand,
+        experience: i32,
+    ) -> Option<i32> {
+        let world = self.entity.world.load();
+        let (Some(server), Some(player)) = (
+            world.server.upgrade(),
+            world.get_player_by_uuid(player.gameprofile.id),
+        ) else {
+            return Some(experience);
+        };
+        let mut event = PlayerFishEvent::new(
+            player,
+            caught.map(|caught| caught.entity_uuid),
+            self.entity.entity_uuid,
+            caught.map_or_else(String::new, |caught| {
+                caught.entity_type.resource_name.to_string()
+            }),
+            state,
+            hand,
+            experience,
+        );
+        event = server.plugin_manager.fire_blocking(&server, event);
+        (!event.cancelled).then_some(event.exp_to_drop)
+    }
+
+    /// The damage for the rod, or `None` when a plugin leaves the hook out.
+    pub fn reel_in(&self, player: &Player, rod: &ItemStack, hand: Hand) -> Option<i32> {
         let world = self.entity.world.load();
         let hooked_id = self.hooked_entity_id.load(Ordering::Relaxed);
         let mut dmg = 0;
@@ -67,6 +106,13 @@ impl FishingBobberEntity {
         if hooked_id != 0
             && let Some(hooked) = world.get_entity_by_id(hooked_id)
         {
+            self.ask(
+                player,
+                PlayerFishState::CaughtEntity,
+                Some(hooked.get_entity()),
+                hand,
+                0,
+            )?;
             let player_pos = player.get_entity().pos.load();
             let bobber_pos = self.entity.pos.load();
             let delta = player_pos - bobber_pos;
@@ -117,6 +163,21 @@ impl FishingBobberEntity {
                 if item_stack.is_empty() {
                     continue;
                 }
+                let item_entity: Arc<dyn EntityBase> = Arc::new(ItemEntity::new_with_velocity(
+                    Entity::new(world.clone(), bobber_pos, &EntityType::ITEM),
+                    item_stack.clone(),
+                    Vector3::new(delta.x * 0.1, vy, delta.z * 0.1),
+                    0,
+                ));
+                let experience = world.while_spawning(&item_entity, || {
+                    self.ask(
+                        player,
+                        PlayerFishState::CaughtFish,
+                        Some(item_entity.get_entity()),
+                        hand,
+                        rand::rng().random_range(1..=6),
+                    )
+                })?;
                 if item_stack
                     .item
                     .has_tag(&pumpkin_data::tag::Item::MINECRAFT_FISHES)
@@ -132,31 +193,36 @@ impl FishingBobberEntity {
                         item_id: format!("minecraft:{}", item_stack.item.registry_key),
                     },
                 );
-                let item_entity = ItemEntity::new_with_velocity(
-                    Entity::new(world.clone(), bobber_pos, &EntityType::ITEM),
-                    item_stack,
-                    Vector3::new(delta.x * 0.1, vy, delta.z * 0.1),
-                    0,
-                );
-                world.spawn_entity(Arc::new(item_entity));
+                world.spawn_entity(item_entity);
+                if experience > 0 {
+                    ExperienceOrbEntity::spawn(
+                        &world,
+                        player_pos.add_raw(0.0, 0.5, 0.5),
+                        experience as u32,
+                    );
+                }
             }
 
-            let xp_amount = rand::rng().random_range(1..=6);
-            ExperienceOrbEntity::spawn(&world, player_pos.add_raw(0.0, 0.5, 0.5), xp_amount);
             dmg = 1;
         }
 
         if self.in_ground.load(Ordering::Relaxed) {
+            self.ask(player, PlayerFishState::InGround, None, hand, 0)?;
             dmg = dmg.max(2);
         }
+        if dmg == 0 {
+            self.ask(player, PlayerFishState::ReelIn, None, hand, 0)?;
+        }
 
-        dmg
+        Some(dmg)
     }
 
     pub fn process_tick(&self, caller: &dyn EntityBase, server: &Server) {
         let entity = self.get_entity();
         let world = entity.world.load();
         self.owner.tick(entity);
+        // This tick replaces Entity::tick, which is what sets touching_water; without it the bobber sank and never bit.
+        entity.update_fluid_state(caller);
 
         if self.in_ground.load(Ordering::Relaxed) {
             return;
@@ -186,6 +252,13 @@ impl FishingBobberEntity {
             let bite = self.bite_countdown.load(Ordering::Relaxed);
             if bite > 0 {
                 self.bite_countdown.store(bite - 1, Ordering::Relaxed);
+                if bite == 1
+                    && let Some(owner) = self.owner.get(&world)
+                    && let Some(player) = owner.get_player()
+                {
+                    // Bukkit lets plugins cancel this one too, but the fish is gone either way.
+                    self.ask(player, PlayerFishState::FailedAttempt, None, Hand::Right, 0);
+                }
                 if bite % 5 == 0 {
                     world.spawn_particle(
                         entity.pos.load(),
@@ -200,6 +273,14 @@ impl FishingBobberEntity {
                 if wait > 0 {
                     self.wait_countdown.store(wait - 1, Ordering::Relaxed);
                 } else {
+                    if let Some(owner) = self.owner.get(&world)
+                        && let Some(player) = owner.get_player()
+                        && self
+                            .ask(player, PlayerFishState::Bite, None, Hand::Right, 0)
+                            .is_none()
+                    {
+                        return;
+                    }
                     // Start bite
                     self.bite_countdown.store(40, Ordering::Relaxed);
                     self.wait_countdown

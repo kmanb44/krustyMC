@@ -86,6 +86,7 @@ pub struct PreparedBatch {
     pub chunks: Vec<PreparedChunk>,
     pub loaded_chunks: Arc<DashMap<Vector2<i32>, SyncChunk, FxBuildHasher>>,
     pub biome_zoom_seed: i64,
+    pub has_skylight: bool,
     pub epoch_snapshot: u32,
     /// Client protocol, only for batch flow -> chunks are always encoded as `CURRENT_MC_VERSION`.
     pub target_version: JavaMinecraftVersion,
@@ -466,6 +467,7 @@ impl ChunkSender {
             chunks: candidates,
             loaded_chunks: level.loaded_chunks.clone(),
             biome_zoom_seed: level.biome_zoom_seed(),
+            has_skylight: level.world_gen.load().dimension().has_skylight,
             epoch_snapshot: epoch,
             target_version: version,
         })
@@ -502,7 +504,7 @@ impl ChunkSender {
                     batch.biome_zoom_seed,
                 )
                 .fill_sections();
-                if CChunkData::new(chunk, &biomes)
+                if CChunkData::new(chunk, &biomes, batch.has_skylight)
                     .write_packet_data(&mut chunk_buf, &CURRENT_MC_VERSION)
                     .is_err()
                 {
@@ -556,7 +558,7 @@ impl ChunkSender {
                     batch.biome_zoom_seed,
                 )
                 .fill_sections();
-                if CChunkData::new(chunk, &biomes)
+                if CChunkData::new(chunk, &biomes, batch.has_skylight)
                     .write_packet_data(&mut chunk_buf, &CURRENT_MC_VERSION)
                     .is_err()
                 {
@@ -733,6 +735,7 @@ mod tests {
             target_version: JavaMinecraftVersion::V_1_20_2,
             loaded_chunks: Arc::default(),
             biome_zoom_seed: 0,
+            has_skylight: true,
         };
         let mut sender = ChunkSender::new();
         sender.enqueue_chunk(position);
@@ -766,6 +769,7 @@ mod tests {
             target_version: JavaMinecraftVersion::V_1_20_2,
             loaded_chunks: Arc::default(),
             biome_zoom_seed: 0,
+            has_skylight: true,
         };
         let mut sender = ChunkSender::new();
         sender.enqueue_chunk(position);
@@ -789,6 +793,7 @@ mod tests {
             target_version: JavaMinecraftVersion::V_1_20_2,
             loaded_chunks: Arc::default(),
             biome_zoom_seed: 0,
+            has_skylight: true,
         };
         let mut first = ChunkSender::new();
         let mut second = ChunkSender::new();
@@ -1109,6 +1114,7 @@ mod tests {
             target_version: JavaMinecraftVersion::V_1_20_2,
             loaded_chunks: Arc::default(),
             biome_zoom_seed: 0,
+            has_skylight: true,
         }
     }
 }

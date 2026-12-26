@@ -158,6 +158,10 @@ impl PatrolSpawner {
             }
         }
         finalize_spawn(&pillager, world, EntitySpawnReason::Patrol, None);
-        world.spawn_entity(pillager)
+        world.spawn_creature(
+            pillager,
+            crate::plugin::api::events::entity::creature_spawn::CreatureSpawnReason::Patrol,
+            None,
+        )
     }
 }

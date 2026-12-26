@@ -16,6 +16,15 @@ pub struct PlayerBucketEntityEvent {
 
     /// The resulting bucket item name.
     pub bucket_item: String,
+
+    /// The hand with the water bucket.
+    pub hand: pumpkin_util::Hand,
+
+    /// The water bucket.
+    pub original: pumpkin_data::item_stack::ItemStack,
+
+    /// The bucket with the entity in it.
+    pub bucket: pumpkin_data::item_stack::ItemStack,
 }
 
 impl PlayerEvent for PlayerBucketEntityEvent {
